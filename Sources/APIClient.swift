@@ -37,7 +37,7 @@ struct SessionVM: Identifiable, Hashable {
         id = json.s("id")
         title = json.s("title")
         lastPrompt = json.s("last_prompt")
-        workspaceRoot = json.s("workspace_root", default: json.s("cwd", default: "/home/den-nout"))
+        workspaceRoot = json.s("workspace_root", default: json.s("cwd", default: "/home/denya"))
         updatedAt = json.s("updated_at")
         activity = json.s("activity")
         pendingInteraction = json.s("pending_interaction", default: "none")
@@ -146,7 +146,7 @@ final class APIClient: @unchecked Sendable {
     var baseURLString: String {
         get {
             let saved = UserDefaults.standard.string(forKey: "chdv.baseURL") ?? ""
-            return saved.isEmpty ? "https://cli.cherfam.ru" : saved
+            return saved.isEmpty ? "https://ai.cherfam.ru" : saved
         }
         set { UserDefaults.standard.set(newValue, forKey: "chdv.baseURL") }
     }
@@ -215,6 +215,7 @@ final class APIClient: @unchecked Sendable {
     }
 
     func login(user: String, password: String) async throws {
+        cookieHeader = ""
         guard let url = URL(string: cleanBase + "/kimi-gate/") else { throw ClientError(message: "Некорректный адрес сервера") }
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
@@ -284,7 +285,7 @@ final class APIClient: @unchecked Sendable {
     }
 
     func createSession(workspaceRoot: String) async throws -> String {
-        let root = workspaceRoot.isEmpty ? "/home/den-nout" : workspaceRoot
+        let root = workspaceRoot.isEmpty ? "/home/denya" : workspaceRoot
         let body: [String: Any] = ["workspace_root": root, "metadata": ["client": "chdv-ios"]]
         let d = try await request(path: "/sessions", method: "POST", body: body, timeout: 45)
         let sid = d.s("id")

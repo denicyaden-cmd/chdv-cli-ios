@@ -380,7 +380,7 @@ struct SessionsTabView: View {
         }
     }
 
-    private var defaultRoot: String { app.workspaceRoot.isEmpty ? "/home/den-nout" : app.workspaceRoot }
+    private var defaultRoot: String { app.workspaceRoot.isEmpty ? "/home/denya" : app.workspaceRoot }
 
     private func openNew(_ sid: String) {
         if hSizeClass == .regular { splitSelected = sid } else { path.append(sid) }

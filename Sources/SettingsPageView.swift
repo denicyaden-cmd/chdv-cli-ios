@@ -31,7 +31,7 @@ struct SettingsPageView: View {
             }
 
             Section(header: Text(tr("Подключение к серверу", "Server connection"))) {
-                TextField("https://cli.cherfam.ru", text: $serverURL)
+                TextField("https://ai.cherfam.ru", text: $serverURL)
                     .textInputAutocapitalization(.never)
                     .keyboardType(.URL)
                     .autocorrectionDisabled()

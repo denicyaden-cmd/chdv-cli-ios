@@ -55,8 +55,8 @@ struct LockView: View {
 struct LoginView: View {
     @EnvironmentObject var app: AppState
     @State private var user = KeychainStore.read(account: "gate_user") ?? "admin"
-    @State private var password = ""
-    @State private var serverURL = UserDefaults.standard.string(forKey: "chdv.baseURL") ?? "https://cli.cherfam.ru"
+    @State private var password = KeychainStore.read(account: "gate_pass") ?? ""
+    @State private var serverURL = UserDefaults.standard.string(forKey: "chdv.baseURL") ?? "https://ai.cherfam.ru"
 
     private var hasSavedCreds: Bool {
         KeychainStore.read(account: "gate_pass") != nil
@@ -139,7 +139,7 @@ struct LoginView: View {
                     .padding(.horizontal, 24)
 
                     DisclosureGroup("Адрес сервера") {
-                        TextField("https://cli.cherfam.ru", text: $serverURL)
+                        TextField("https://ai.cherfam.ru", text: $serverURL)
                             .font(.caption)
                             .textInputAutocapitalization(.never)
                             .keyboardType(.URL)

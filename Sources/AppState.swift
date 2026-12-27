@@ -106,13 +106,23 @@ final class AppState: ObservableObject {
         localNotifyEnabled = localNotifyDefault
         LocalNotifier.enabled = localNotifyDefault
         maxNotifyEnabled = defaults.object(forKey: "chdv.maxNotify") as? Bool ?? true
-        workspaceRoot = defaults.string(forKey: "chdv.workspaceRoot") ?? "/home/den-nout"
+        workspaceRoot = defaults.string(forKey: "chdv.workspaceRoot") ?? "/home/denya"
         permissionMode = defaults.string(forKey: "chdv.permMode") ?? ""
         planMode = defaults.bool(forKey: "chdv.planMode")
         thinkingLevel = defaults.string(forKey: "chdv.thinking") ?? ""
         selectedModel = defaults.string(forKey: "chdv.model") ?? ""
         language = defaults.string(forKey: "chdv.lang") ?? "ru"
         pinnedSessionIDs = defaults.stringArray(forKey: "chdv.pinned") ?? []
+        if !defaults.bool(forKey: "chdv.migratedToAI") {
+            defaults.set(true, forKey: "chdv.migratedToAI")
+            api.baseURLString = "https://ai.cherfam.ru"
+            api.clearAuth()
+            let savedRoot = defaults.string(forKey: "chdv.workspaceRoot") ?? ""
+            if savedRoot.isEmpty || savedRoot == "/home/den-nout" {
+                workspaceRoot = "/home/denya"
+            }
+            DiagLog.add("миграция сервера приложения на https://ai.cherfam.ru")
+        }
         BackgroundRefresh.register()
         DiagLog.add("запуск приложения v\(DiagLog.appVersion)")
     }
@@ -126,6 +136,13 @@ final class AppState: ObservableObject {
             if faceIDEnabled && KeychainStore.read(account: "gate_pass") != nil {
                 locked = true
             }
+        } else if let u = KeychainStore.read(account: "gate_user"),
+                  let p = KeychainStore.read(account: "gate_pass"),
+                  (try? await api.login(user: u, password: p)) != nil {
+            DiagLog.add("старт: автоматический повторный вход выполнен")
+            phase = .ready
+            loadModels()
+            loadWorkspaces()
         } else {
             DiagLog.add("старт: нужен вход по паролю")
             phase = .login
