@@ -481,11 +481,38 @@ struct ChatView: View {
         Color(hex: ThemePresets.find(themePreset).card)
     }
 
-    private var composerBar: some View {
-        VStack(spacing: 6) {
-            slashMenu
-            queueBar
+    private var plusMenu: some View {
+                    Menu {
+                        Button { showFileImporter = true } label: { Label(tr("Файлы", "Files"), systemImage: "paperclip") }
+                        Button { showPhotoLibrary = true } label: { Label(tr("Фото из галереи", "Photos"), systemImage: "photo.on.rectangle") }
+                        Divider()
+                        Button {
+                            draft = (draft.hasSuffix(" ") || draft.isEmpty ? draft : draft + " ") + "/"
+                            inputFocused = true
+                        } label: { Label(tr("Команды и навыки", "Commands & skills"), systemImage: "command") }
+                        Button {
+                            draft = (draft.isEmpty || draft.hasSuffix(" ") ? draft : draft + " ") + "@"
+                            inputFocused = true
+                        } label: { Label(tr("Упомянуть файл (@)", "Mention (@)"), systemImage: "at") }
+                        Divider()
+                        Button { showGoalTools = true } label: { Label(tr("Цель (Goal)", "Goal"), systemImage: "target") }
+                        Button {
+                            app.planMode.toggle()
+                        } label: { Label(app.planMode ? tr("Выключить план", "Turn plan off") : tr("Включить план", "Turn plan on"), systemImage: "pencil.line") }
+                        Button {
+                            vm.promptExtras.swarmMode.toggle()
+                            vm.promptExtras.save(sessionId: vm.sessionId)
+                        } label: { Label(vm.promptExtras.swarmMode ? tr("Выключить рой", "Turn swarm off") : tr("Рой субагентов", "Swarm mode"), systemImage: "point.3.connected.trianglepath.dotted") }
+                    } label: {
+                        Image(systemName: "plus")
+                            .font(.system(size: 20, weight: .regular))
+                            .foregroundStyle(.primary)
+                            .frame(width: 32, height: 32)
+                    }
+                    .buttonStyle(.plain)
+    }
 
+    private var statusPillsRow: some View {
             HStack(spacing: 8) {
                 Button { showBashSheet = true } label: {
                     HStack(spacing: 6) {
@@ -507,8 +534,10 @@ struct ChatView: View {
                 Spacer()
             }
             .padding(.horizontal, 16)
+    }
 
-            VStack(spacing: 10) {
+    private var composerCardBody: some View {
+        VStack(spacing: 10) {
                 if !attachments.isEmpty || !activeUploads.isEmpty {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 10) {
@@ -566,35 +595,7 @@ struct ChatView: View {
                 .padding(.horizontal, 12)
 
                 HStack(spacing: 10) {
-                    Menu {
-                        Button { showFileImporter = true } label: { Label(tr("Файлы", "Files"), systemImage: "paperclip") }
-                        Button { showPhotoLibrary = true } label: { Label(tr("Фото из галереи", "Photos"), systemImage: "photo.on.rectangle") }
-                        Divider()
-                        Button {
-                            draft = (draft.hasSuffix(" ") || draft.isEmpty ? draft : draft + " ") + "/"
-                            inputFocused = true
-                        } label: { Label(tr("Команды и навыки", "Commands & skills"), systemImage: "command") }
-                        Button {
-                            draft = (draft.isEmpty || draft.hasSuffix(" ") ? draft : draft + " ") + "@"
-                            inputFocused = true
-                        } label: { Label(tr("Упомянуть файл (@)", "Mention (@)"), systemImage: "at") }
-                        Divider()
-                        Button { showGoalTools = true } label: { Label(tr("Цель (Goal)", "Goal"), systemImage: "target") }
-                        Button {
-                            app.planMode.toggle()
-                        } label: { Label(app.planMode ? tr("Выключить план", "Turn plan off") : tr("Включить план", "Turn plan on"), systemImage: "pencil.line") }
-                        Button {
-                            vm.promptExtras.swarmMode.toggle()
-                            vm.promptExtras.save(sessionId: vm.sessionId)
-                        } label: { Label(vm.promptExtras.swarmMode ? tr("Выключить рой", "Turn swarm off") : tr("Рой субагентов", "Swarm mode"), systemImage: "point.3.connected.trianglepath.dotted") }
-                    } label: {
-                        Image(systemName: "plus")
-                            .font(.system(size: 20, weight: .regular))
-                            .foregroundStyle(.primary)
-                            .frame(width: 32, height: 32)
-                    }
-                    .buttonStyle(.plain)
-
+                    plusMenu
                     if app.planMode {
                         Button { app.planMode = false } label: {
                             Text(tr("План", "Plan")).font(.system(size: 10, weight: .medium)).foregroundStyle(Brand.mint)
@@ -675,10 +676,19 @@ struct ChatView: View {
                 }
                 .padding(.horizontal, 12).padding(.bottom, 10).padding(.top, 2)
             }
-            .background(cardBg)
-            .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous).stroke(Color.white.opacity(0.12), lineWidth: 1))
-            .padding(.horizontal, 14)
+        }
+        .background(cardBg)
+        .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous).stroke(Color.white.opacity(0.12), lineWidth: 1))
+        .padding(.horizontal, 14)
+    }
+
+    private var composerBar: some View {
+        VStack(spacing: 6) {
+            slashMenu
+            queueBar
+            statusPillsRow
+            composerCardBody
         }
         .padding(.top, 4).padding(.bottom, 10)
         .background(Color(UIColor.systemBackground))
