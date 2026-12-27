@@ -591,7 +591,7 @@ struct ChatView: View {
                         .focused($inputFocused)
                     Spacer(minLength: 0)
                 }
-                .frame(minHeight: 52, alignment: .centerLeading)
+                .frame(minHeight: 52, alignment: .leading)
                 .padding(.horizontal, 12)
 
                 HStack(spacing: 10) {
