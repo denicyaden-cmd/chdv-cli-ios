@@ -22,6 +22,8 @@ struct ChatView: View {
 
     @State private var draft = ""
     @FocusState private var inputFocused: Bool
+    @AppStorage("chdv.fontScale") private var fontScale: Double = 1.0
+    @State private var showPhotoLibrary = false
     @State private var draftBeforeDictation = ""
     @State private var showModels = false
     @State private var showSettings = false
@@ -89,7 +91,7 @@ struct ChatView: View {
 
             ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVStack(spacing: 10) {
+                    LazyVStack(spacing: 14) {
                         if vm.hasMoreTurns {
                             HStack {
                                 Spacer()
@@ -123,7 +125,7 @@ struct ChatView: View {
                         }
                         Color.clear.frame(height: 4).id("bottom")
                     }
-                    .padding(.horizontal, 14).padding(.vertical, 10)
+                    .padding(.horizontal, 18).padding(.vertical, 12)
                 }
                 .scrollDismissesKeyboard(.interactively)
                 .onChange(of: vm.items.count) { _, _ in
@@ -419,166 +421,186 @@ struct ChatView: View {
         }
     }
 
+    private var cleanModelLabel: String {
+        let raw = modelLabel
+        if let range = raw.range(of: "·") {
+            let tail = String(raw[range.upperBound...]).trimmingCharacters(in: .whitespaces)
+            if !tail.isEmpty { return tail }
+        }
+        return raw.components(separatedBy: "/").last ?? raw
+    }
+
+    private var cardBg: some View {
+        Color(UIColor.secondarySystemBackground)
+            .overlay(Color.white.opacity(0.03))
+    }
+
     private var composerBar: some View {
         VStack(spacing: 6) {
             slashMenu
             queueBar
 
-            if !attachments.isEmpty || !activeUploads.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(Array(attachments.enumerated()), id: \.offset) { idx, att in
-                            HStack(spacing: 6) {
-                                if att.isImage, let ui = UIImage(data: att.localData) {
-                                    Image(uiImage: ui).resizable().scaledToFill().frame(width: 28, height: 28).clipShape(RoundedRectangle(cornerRadius: 5))
+            VStack(spacing: 6) {
+                if !attachments.isEmpty || !activeUploads.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 10) {
+                            ForEach(Array(attachments.enumerated()), id: \.offset) { idx, att in
+                                ZStack(alignment: .topTrailing) {
+                                    ZStack(alignment: .bottomTrailing) {
+                                        if att.isImage, let ui = UIImage(data: att.localData) {
+                                            Image(uiImage: ui).resizable().scaledToFill()
+                                                .frame(width: 62, height: 62)
+                                                .clipShape(RoundedRectangle(cornerRadius: 10))
+                                        } else {
+                                            RoundedRectangle(cornerRadius: 10).fill(Color.secondary.opacity(0.18))
+                                                .frame(width: 62, height: 62)
+                                                .overlay(Image(systemName: "doc.fill").font(.caption).foregroundStyle(Brand.cyan))
+                                        }
+                                        Text("\(idx + 1)").font(.system(size: 10, weight: .bold)).foregroundStyle(.white)
+                                            .padding(.horizontal, 5).padding(.vertical, 2)
+                                            .background(Color.black.opacity(0.75))
+                                            .clipShape(RoundedRectangle(cornerRadius: 4))
+                                            .padding(3)
+                                    }
+                                    Button { attachments.remove(at: idx) } label: {
+                                        Image(systemName: "xmark.circle.fill").font(.system(size: 16))
+                                            .foregroundStyle(.white, Color.black.opacity(0.7))
+                                    }
+                                    .buttonStyle(.plain)
+                                    .offset(x: 4, y: -4)
+                                }
+                                .padding(.top, 4).padding(.trailing, 4)
+                            }
+                            ForEach(activeUploads) { job in
+                                VStack(spacing: 5) {
+                                    ProgressView(value: job.progress).frame(width: 60)
+                                    Text("\(Int(job.progress * 100))%").font(.system(size: 10)).foregroundStyle(.secondary)
+                                }
+                                .frame(width: 62, height: 62)
+                                .background(Color.secondary.opacity(0.12))
+                                .clipShape(RoundedRectangle(cornerRadius: 10))
+                            }
+                        }
+                        .padding(.horizontal, 8).padding(.top, 6)
+                    }
+                }
+
+                HStack(alignment: .top) {
+                    TextField(tr("Введите сообщение…", "Type a message…"), text: $draft, axis: .vertical)
+                        .lineLimit(1...7)
+                        .font(.system(size: 16 * fontScale))
+                        .padding(.leading, 8).padding(.top, attachments.isEmpty && activeUploads.isEmpty ? 8 : 2)
+                        .focused($inputFocused)
+                }
+                .padding(.horizontal, 6)
+
+                HStack(spacing: 10) {
+                    Menu {
+                        Button { showFileImporter = true } label: { Label(tr("Файлы", "Files"), systemImage: "paperclip") }
+                        Button { showPhotoLibrary = true } label: { Label(tr("Фото из галереи", "Photos"), systemImage: "photo.on.rectangle") }
+                        Divider()
+                        Button {
+                            draft = (draft.hasSuffix(" ") || draft.isEmpty ? draft : draft + " ") + "/"
+                            inputFocused = true
+                        } label: { Label(tr("Команды и навыки", "Commands & skills"), systemImage: "command") }
+                        Button {
+                            draft = (draft.isEmpty || draft.hasSuffix(" ") ? draft : draft + " ") + "@"
+                            inputFocused = true
+                        } label: { Label(tr("Упомянуть файл (@)", "Mention (@)"), systemImage: "at") }
+                        Divider()
+                        Button { showGoalTools = true } label: { Label(tr("Цель (Goal)", "Goal"), systemImage: "target") }
+                        Button {
+                            app.planMode.toggle()
+                        } label: { Label(app.planMode ? tr("Выключить план", "Turn plan off") : tr("Включить план", "Turn plan on"), systemImage: "pencil.line") }
+                        Button {
+                            vm.promptExtras.swarmMode.toggle()
+                            vm.promptExtras.save(sessionId: vm.sessionId)
+                        } label: { Label(vm.promptExtras.swarmMode ? tr("Выключить рой", "Turn swarm off") : tr("Рой субагентов", "Swarm mode"), systemImage: "point.3.connected.trianglepath.dotted") }
+                    } label: {
+                        Image(systemName: "plus")
+                            .font(.system(size: 20, weight: .regular))
+                            .foregroundStyle(.primary)
+                            .frame(width: 32, height: 32)
+                    }
+                    .buttonStyle(.plain)
+
+                    if app.planMode {
+                        Button { app.planMode = false } label: {
+                            Text(tr("План", "Plan")).font(.system(size: 10, weight: .medium)).foregroundStyle(Brand.mint)
+                                .padding(.horizontal, 6).padding(.vertical, 3)
+                                .background(Brand.mint.opacity(0.14)).clipShape(Capsule())
+                        }.buttonStyle(.plain)
+                    }
+
+                    if inputFocused {
+                        Button { inputFocused = false } label: {
+                            Image(systemName: "keyboard.chevron.compact.down")
+                                .font(.system(size: 18)).foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    Button { showModels = true } label: {
+                        HStack(spacing: 4) {
+                            Text(cleanModelLabel)
+                                .font(.system(size: 13 * fontScale))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                            Image(systemName: "chevron.down").font(.system(size: 9)).foregroundStyle(.secondary)
+                        }
+                    }
+                    .buttonStyle(.plain)
+
+                    Spacer(minLength: 2)
+
+                    Button { toggleDictation() } label: {
+                        Image(systemName: dictation.isRecording ? "stop.circle.fill" : "mic.fill")
+                            .font(.system(size: 19))
+                            .foregroundStyle(dictation.isRecording ? Color.red : Color.secondary)
+                    }
+                    .buttonStyle(.plain)
+
+                    if vm.isRunning {
+                        Button { submit(steer: true) } label: {
+                            Image(systemName: "bolt.circle.fill").font(.system(size: 24)).foregroundStyle(canSend ? Brand.mint : Color.secondary)
+                        }
+                        .buttonStyle(.plain).disabled(!canSend)
+                        Button { submit(steer: false) } label: {
+                            Image(systemName: "tray.and.arrow.up.fill").font(.system(size: 20)).foregroundStyle(canSend ? Brand.cyan : Color.secondary)
+                        }
+                        .buttonStyle(.plain).disabled(!canSend)
+                        Button { vm.abort() } label: {
+                            Image(systemName: "stop.circle.fill").font(.system(size: 32)).foregroundStyle(Color.red.opacity(0.9))
+                        }
+                        .buttonStyle(.plain)
+                    } else {
+                        Button { submit(steer: false) } label: {
+                            ZStack {
+                                Circle()
+                                    .fill(canSend ? Color.white : Color.secondary.opacity(0.25))
+                                    .frame(width: 36, height: 36)
+                                if hasPendingUploads {
+                                    ProgressView().scaleEffect(0.75)
                                 } else {
-                                    Image(systemName: "doc.fill").font(.caption).foregroundStyle(Brand.cyan)
+                                    Image(systemName: "arrow.up")
+                                        .font(.system(size: 17, weight: .semibold))
+                                        .foregroundStyle(canSend ? Color.black : Color.secondary)
                                 }
-                                Text(att.name).font(.caption2).lineLimit(1).frame(maxWidth: 130)
-                                Button { attachments.remove(at: idx) } label: {
-                                    Image(systemName: "xmark.circle.fill").font(.caption).foregroundStyle(.secondary)
-                                }
-                                .buttonStyle(.plain)
                             }
-                            .padding(.horizontal, 8).padding(.vertical, 5)
-                            .background(Color.secondary.opacity(0.12)).clipShape(Capsule())
                         }
-                        ForEach(activeUploads) { job in
-                            VStack(alignment: .leading, spacing: 3) {
-                                HStack(spacing: 4) {
-                                    Text(job.name).font(.caption2).lineLimit(1).frame(maxWidth: 110)
-                                    Text("\(Int(job.progress * 100))%").font(.caption2).foregroundStyle(Brand.mint)
-                                }
-                                ProgressView(value: job.progress).frame(width: 110)
-                            }
-                            .padding(.horizontal, 8).padding(.vertical, 5)
-                            .background(Color.secondary.opacity(0.12)).clipShape(RoundedRectangle(cornerRadius: 10))
-                        }
+                        .buttonStyle(.plain).disabled(!canSend)
                     }
-                    .padding(.horizontal, 2)
                 }
+                .padding(.horizontal, 8).padding(.bottom, 4)
             }
-
-            HStack(spacing: 10) {
-                TextField(tr("Введите сообщение…", "Type a message…"), text: $draft, axis: .vertical)
-                    .lineLimit(1...5)
-                    .padding(.horizontal, 12).padding(.vertical, 9)
-                    .background(Color.secondary.opacity(0.10))
-                    .clipShape(RoundedRectangle(cornerRadius: 18))
-                    .focused($inputFocused)
-
-                Button { toggleDictation() } label: {
-                    Image(systemName: dictation.isRecording ? "stop.circle.fill" : "mic.circle.fill")
-                        .font(.system(size: 30))
-                        .foregroundStyle(dictation.isRecording ? Color.red : Brand.cyan)
-                }
-                .buttonStyle(.plain)
-
-                if vm.isRunning {
-                    Button { submit(steer: true) } label: {
-                        Image(systemName: "bolt.circle.fill").font(.system(size: 30)).foregroundStyle(canSend ? Brand.mint : Color.secondary)
-                    }
-                    .buttonStyle(.plain).disabled(!canSend)
-                    .accessibilityLabel("Внедрить сразу (steer)")
-                    Button { submit(steer: false) } label: {
-                        Image(systemName: "tray.and.arrow.up.fill").font(.system(size: 26)).foregroundStyle(canSend ? Brand.cyan : Color.secondary)
-                    }
-                    .buttonStyle(.plain).disabled(!canSend)
-                    .accessibilityLabel("Поставить в очередь")
-                    Button { vm.abort() } label: {
-                        Image(systemName: "stop.circle.fill").font(.system(size: 32)).foregroundStyle(Color.red.opacity(0.88))
-                    }
-                    .buttonStyle(.plain)
-                } else {
-                    Button { submit(steer: false) } label: {
-                        if hasPendingUploads { ProgressView().frame(width: 34, height: 34) }
-                        else { Image(systemName: "arrow.up.circle.fill").font(.system(size: 34)).foregroundStyle(canSend ? Brand.mint : Color.secondary) }
-                    }
-                    .buttonStyle(.plain).disabled(!canSend)
-                }
-            }
-
-            HStack(spacing: 6) {
-                if inputFocused {
-                    Button { inputFocused = false } label: {
-                        Label("Скрыть клавиатуру", systemImage: "keyboard.chevron.compact.down")
-                            .font(.caption.weight(.medium)).foregroundStyle(Brand.cyan)
-                            .padding(.horizontal, 9).padding(.vertical, 5)
-                            .background(Brand.cyan.opacity(0.14)).clipShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
-                }
-                Button { if !draft.hasPrefix("/") { draft = "/" + draft } } label: {
-                    Text("/").font(.caption.weight(.bold))
-                        .padding(.horizontal, 9).padding(.vertical, 5)
-                        .background(Color.secondary.opacity(0.10)).clipShape(Capsule())
-                }
-                .buttonStyle(.plain)
-
-                if UIPasteboard.general.hasImages {
-                    Button { pasteImageFromClipboard() } label: {
-                        Label("Из буфера", systemImage: "clipboard")
-                            .font(.caption.weight(.medium))
-                            .padding(.horizontal, 9).padding(.vertical, 5)
-                            .background(Brand.cyan.opacity(0.16)).clipShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 2)
-
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    PhotosPicker(selection: $photoItems, maxSelectionCount: 10, matching: .images) {
-                        Label("Фото", systemImage: "photo.on.rectangle")
-                            .font(.caption.weight(.medium))
-                            .padding(.horizontal, 9).padding(.vertical, 5)
-                            .background(Color.secondary.opacity(0.10)).clipShape(Capsule())
-                    }
-                    Button { showFileImporter = true } label: {
-                        Label("Файл", systemImage: "paperclip")
-                            .font(.caption.weight(.medium))
-                            .padding(.horizontal, 9).padding(.vertical, 5)
-                            .background(Color.secondary.opacity(0.10)).clipShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
-
-                    Button { showFileBrowser = true } label: { chipLabel(text: "Файлы", systemImage: "folder") }.buttonStyle(.plain)
-                    Button { showChanges = true } label: { chipLabel(text: "Diff", systemImage: "plus.forwardslash.minus") }.buttonStyle(.plain)
-                    Button { showTasksAgents = true } label: { chipLabel(text: "Задачи", systemImage: "checklist") }.buttonStyle(.plain)
-
-                    Button { showModels = true } label: { chipLabel(text: modelLabel, systemImage: "sparkles") }
-                        .buttonStyle(.plain)
-
-                    Menu {
-                        Button { app.permissionMode = "" } label: { Label("Как у сессии/сервера", systemImage: app.permissionMode.isEmpty ? "checkmark" : "circle") }
-                        Button { app.permissionMode = "auto" } label: { Label("Авто (auto)", systemImage: app.permissionMode == "auto" ? "checkmark" : "circle") }
-                        Button { app.permissionMode = "manual" } label: { Label("Спрашивать (manual)", systemImage: app.permissionMode == "manual" ? "checkmark" : "circle") }
-                        Button { app.permissionMode = "yolo" } label: { Label(tr("Не спрашивать (yolo)", "Do not ask (yolo)"), systemImage: app.permissionMode == "yolo" ? "checkmark" : "circle") }
-                    } label: { chipLabel(text: permShortLabel, systemImage: "hand.raised") }
-
-                    Button { app.planMode.toggle() } label: {
-                        chipLabel(text: app.planMode ? "План: вкл" : "План", systemImage: app.planMode ? "checkmark.rectangle" : "rectangle")
-                            .foregroundStyle(app.planMode ? Brand.mint : Color.secondary)
-                    }
-                    .buttonStyle(.plain)
-
-                    Button { showGoalTools = true } label: { chipLabel(text: vm.promptExtras.swarmMode ? "Рой: вкл" : "Цель", systemImage: "target") }
-                        .buttonStyle(.plain)
-
-                    Menu {
-                        Button("Как у модели") { app.thinkingLevel = "" }
-                        Button(tr("Низкие (low)", "Low")) { app.thinkingLevel = "low" }
-                        Button(tr("Средние (medium)", "Medium")) { app.thinkingLevel = "medium" }
-                        Button(tr("Высокие (high)", "High")) { app.thinkingLevel = "high" }
-                    } label: { chipLabel(text: app.thinkingLevel.isEmpty ? "Думает: авто" : "Думает: \(app.thinkingLevel)", systemImage: "brain") }
-                }
-            }
+            .background(cardBg)
+            .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(Color.white.opacity(0.10), lineWidth: 1))
+            .padding(.horizontal, 12)
         }
-        .padding(.horizontal, 12).padding(.vertical, 8)
-        .background(Color(UIColor.systemBackground).opacity(0.95))
-        .overlay(Divider(), alignment: .top)
+        .padding(.top, 4).padding(.bottom, 8)
+        .background(Color(UIColor.systemBackground))
+        .photosPicker(isPresented: $showPhotoLibrary, selection: $photoItems, maxSelectionCount: 10, matching: .images)
     }
 
     private var localSlashCommands: [(String, String)] {

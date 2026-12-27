@@ -101,10 +101,22 @@ enum RichMarkdownParser {
     }
 
     static func inlineAttributed(_ text: String) -> AttributedString {
-        if let a = try? AttributedString(markdown: text, options: AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)) {
-            return a
+        guard let base = try? NSAttributedString(markdown: text, options: AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)) else {
+            return AttributedString(text)
         }
-        return AttributedString(text)
+        let mutable = NSMutableAttributedString(attributedString: base)
+        let a = AttributedString(base)
+        for run in a.runs {
+            guard let r = Range(run.range, in: base) else { continue }
+            let nsr = NSRange(r, in: text)
+            if run.inlinePresentationIntent?.contains(.code) == true {
+                mutable.addAttribute(.backgroundColor, value: UIColor.secondarySystemFill, range: nsr)
+                mutable.addAttribute(.foregroundColor, value: UIColor.label, range: nsr)
+            } else if run.link != nil {
+                mutable.addAttribute(.foregroundColor, value: UIColor(red: 0.0, green: 0.82, blue: 0.98, alpha: 1), range: nsr)
+            }
+        }
+        return AttributedString(mutable)
     }
 
     private static let keywords: Set<String> = [
@@ -231,7 +243,7 @@ struct MarkdownTextView: View {
     let text: String
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 11) {
             ForEach(Array(RichMarkdownParser.parse(text).enumerated()), id: \.offset) { _, block in
                 switch block {
                 case .code(let lang, let body):
@@ -261,8 +273,8 @@ struct MarkdownTextView: View {
                     Text(RichMarkdownParser.inlineAttributed(t))
                         .font(.system(size: 16 * fontScale))
                         .foregroundStyle(.primary)
+                        .lineSpacing(5.5)
                         .textSelection(.enabled)
-                        .tint(Brand.cyan)
                 }
             }
         }
