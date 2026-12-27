@@ -181,7 +181,7 @@ final class APIClient: @unchecked Sendable {
         req.httpMethod = "POST"
         req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
         req.httpBody = "login=\(esc(user))&password=\(esc(password))&back=\(esc("/"))".data(using: .utf8)
-        let (data, http) = try await perform(req: req)
+        let (data, _) = try await perform(req: req)
         let bodyText = String(data: data, encoding: .utf8) ?? ""
         if bodyText.contains("Неверный логин") {
             DiagLog.add("login: неверный логин или пароль")

@@ -55,8 +55,9 @@ final class AppState: ObservableObject {
         lockDelaySeconds = defaults.object(forKey: "chdv.lockDelay") as? Int ?? 0
         themeMode = defaults.string(forKey: "chdv.theme") ?? "dark"
         fontSizeChoice = defaults.string(forKey: "chdv.fontSize") ?? "medium"
-        localNotifyEnabled = defaults.object(forKey: "chdv.localNotify") as? Bool ?? true
-        LocalNotifier.enabled = localNotifyEnabled
+        let localNotifyDefault = defaults.object(forKey: "chdv.localNotify") as? Bool ?? true
+        localNotifyEnabled = localNotifyDefault
+        LocalNotifier.enabled = localNotifyDefault
         maxNotifyEnabled = defaults.object(forKey: "chdv.maxNotify") as? Bool ?? true
         workspaceRoot = defaults.string(forKey: "chdv.workspaceRoot") ?? "/home/den-nout"
         permissionMode = defaults.string(forKey: "chdv.permMode") ?? ""
