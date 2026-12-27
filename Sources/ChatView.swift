@@ -21,6 +21,7 @@ struct ChatView: View {
     @StateObject private var dictation = DictationManager()
 
     @State private var draft = ""
+    @FocusState private var inputFocused: Bool
     @State private var draftBeforeDictation = ""
     @State private var showModels = false
     @State private var showSettings = false
@@ -214,6 +215,7 @@ struct ChatView: View {
         baseScreen
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar(.hidden, for: .tabBar)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     HStack(spacing: 12) {
@@ -406,6 +408,7 @@ struct ChatView: View {
         let files = attachments
         draft = ""
         attachments = []
+        inputFocused = false
         Task {
             await vm.send(text: text, model: app.selectedModel, permissionMode: app.permissionMode, planMode: app.planMode, thinking: app.thinkingLevel, attachments: files, maxNotify: app.maxNotifyEnabled, steer: steer)
         }
@@ -457,6 +460,7 @@ struct ChatView: View {
                     .padding(.horizontal, 12).padding(.vertical, 9)
                     .background(Color.secondary.opacity(0.10))
                     .clipShape(RoundedRectangle(cornerRadius: 18))
+                    .focused($inputFocused)
 
                 Button { toggleDictation() } label: {
                     Image(systemName: dictation.isRecording ? "stop.circle.fill" : "mic.circle.fill")
@@ -490,6 +494,15 @@ struct ChatView: View {
             }
 
             HStack(spacing: 6) {
+                if inputFocused {
+                    Button { inputFocused = false } label: {
+                        Label("Скрыть клавиатуру", systemImage: "keyboard.chevron.compact.down")
+                            .font(.caption.weight(.medium)).foregroundStyle(Brand.cyan)
+                            .padding(.horizontal, 9).padding(.vertical, 5)
+                            .background(Brand.cyan.opacity(0.14)).clipShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
                 Button { if !draft.hasPrefix("/") { draft = "/" + draft } } label: {
                     Text("/").font(.caption.weight(.bold))
                         .padding(.horizontal, 9).padding(.vertical, 5)
