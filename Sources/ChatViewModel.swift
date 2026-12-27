@@ -1,0 +1,515 @@
+import Foundation
+import Combine
+
+struct ChatItem: Identifiable {
+    enum Kind { case user, assistant, reasoning, tool, notice }
+
+    var id: String
+    var turnId: String
+    var kind: Kind
+    var text: String
+    var output: String
+    var inputText: String
+    var toolName: String
+    var inputSummary: String
+    var status: String
+    var isError: Bool
+
+    var isRunning: Bool { status == "running" }
+
+    var toolPreview: String {
+        if !inputSummary.isEmpty { return inputSummary }
+        let src = inputText.isEmpty ? output : inputText
+        let line = src.components(separatedBy: "\n").first ?? ""
+        return String(line.prefix(120))
+    }
+
+    static func from(json: [String: Any], turnId: String) -> ChatItem {
+        let type = json.s("type")
+        let id = json.s("item_id", default: UUID().uuidString)
+        let status = json.s("status", default: "ended")
+        switch type {
+        case "user_message":
+            return ChatItem(id: id, turnId: turnId, kind: .user, text: json.s("text"), output: "", inputText: "", toolName: "", inputSummary: "", status: status, isError: false)
+        case "assistant_message":
+            return ChatItem(id: id, turnId: turnId, kind: .assistant, text: json.s("text"), output: "", inputText: "", toolName: "", inputSummary: "", status: status, isError: false)
+        case "reasoning":
+            return ChatItem(id: id, turnId: turnId, kind: .reasoning, text: json.s("text"), output: "", inputText: "", toolName: "", inputSummary: "", status: status, isError: false)
+        case "tool_call":
+            let err = json.s("error")
+            let out = json.s("output", default: err)
+            return ChatItem(id: id, turnId: turnId, kind: .tool, text: "", output: out, inputText: json.s("input_text"), toolName: json.s("name", default: "Инструмент"), inputSummary: summarizeInput(json["input"]), status: status, isError: !err.isEmpty)
+        case "notification":
+            let title = json.s("title")
+            let body = json.s("body")
+            return ChatItem(id: id, turnId: turnId, kind: .notice, text: body.isEmpty ? title : (title + "\n" + body), output: "", inputText: "", toolName: "", inputSummary: "", status: "ended", isError: json.s("severity") == "error")
+        default:
+            let k = json.s("kind")
+            let label = k == "compaction" ? "Контекст диалога сжат" : (k.isEmpty ? "Системное событие" : k)
+            return ChatItem(id: id, turnId: turnId, kind: .notice, text: label, output: "", inputText: "", toolName: "", inputSummary: "", status: "ended", isError: false)
+        }
+    }
+
+    static func placeholder(id: String, turnId: String, field: String, text: String) -> ChatItem {
+        let isTool = field != "text"
+        var item = ChatItem(id: id, turnId: turnId, kind: isTool ? .tool : .assistant, text: isTool ? "" : text, output: "", inputText: "", toolName: isTool ? "Инструмент" : "", inputSummary: "", status: "running", isError: false)
+        if isTool { item.output = text }
+        return item
+    }
+
+    static func summarizeInput(_ any: Any?, limit: Int = 150) -> String {
+        if let str = any as? String {
+            let first = str.split(separator: "\n").first.map(String.init) ?? ""
+            return String(first.prefix(limit))
+        }
+        if let dict = any as? [String: Any] {
+            for key in ["command", "file_path", "path", "pattern", "query", "prompt", "url", "description"] {
+                if let v = dict[key] as? String, !v.isEmpty {
+                    let first = v.split(separator: "\n").first.map(String.init) ?? ""
+                    return String(first.prefix(limit))
+                }
+            }
+            if let data = try? JSONSerialization.data(withJSONObject: dict, options: []),
+               let s = String(data: data, encoding: .utf8) {
+                return String(s.prefix(limit))
+            }
+        }
+        return ""
+    }
+
+    static func displayBlock(_ any: Any?) -> String {
+        if let str = any as? String { return str }
+        if let dict = any as? [String: Any] {
+            if let data = try? JSONSerialization.data(withJSONObject: dict, options: [.prettyPrinted]),
+               let s = String(data: data, encoding: .utf8) { return String(s.prefix(2000)) }
+        }
+        if let arr = any as? [[String: Any]],
+           let data = try? JSONSerialization.data(withJSONObject: arr, options: [.prettyPrinted]),
+           let s = String(data: data, encoding: .utf8) { return String(s.prefix(2000)) }
+        return summarizeInput(any, limit: 500)
+    }
+}
+
+struct InteractionVM: Identifiable {
+    let raw: [String: Any]
+    var id: String { raw.s("interaction_id") }
+    var kind: String { raw.s("kind") }
+
+    var toolName: String { raw.dict("request").s("tool_name", default: "Инструмент") }
+    var action: String { raw.dict("request").s("action") }
+    var displayText: String { ChatItem.displayBlock(raw.dict("request")["tool_input_display"]) }
+    var questions: [[String: Any]] { raw.dict("request").arr("questions") }
+}
+
+@MainActor
+final class ChatViewModel: NSObject, ObservableObject, URLSessionWebSocketDelegate {
+    enum ConnState { case connecting, online, offline }
+
+    let sessionId: String
+    let api: APIClient
+
+    @Published var items: [ChatItem] = []
+    @Published var pending: [InteractionVM] = []
+    @Published var isRunning = false
+    @Published var agentModel = ""
+    @Published var connState: ConnState = .connecting
+    @Published var errorText: String?
+    @Published var noticeText: String?
+
+    private var wsTask: URLSessionWebSocketTask?
+    private var wsSession: URLSession?
+    private var receiveTask: Task<Void, Never>?
+    private var pingTask: Task<Void, Never>?
+    private var reconnectTask: Task<Void, Never>?
+    private var recomputeTask: Task<Void, Never>?
+    private var noticeTask: Task<Void, Never>?
+    private var userStopped = false
+    private var reconnectDelay: UInt64 = 1_500_000_000
+
+    private var turnOrder: [String] = []
+    private var turnOrdinals: [String: Int] = [:]
+    private var turnItems: [String: [String]] = [:]
+    private var itemMap: [String: ChatItem] = [:]
+    private var localPending: [ChatItem] = []
+    private var activePromptId: String?
+
+    init(sessionId: String, api: APIClient) {
+        self.sessionId = sessionId
+        self.api = api
+        super.init()
+    }
+
+    func start() {
+        guard wsTask == nil, !userStopped else { return }
+        userStopped = false
+        connect()
+    }
+
+    func stop() {
+        userStopped = true
+        reconnectTask?.cancel()
+        reconnectTask = nil
+        teardownSocket()
+        connState = .offline
+    }
+
+    func reconnectNow() {
+        reconnectTask?.cancel()
+        reconnectTask = nil
+        reconnectDelay = 1_500_000_000
+        userStopped = false
+        connect()
+    }
+
+    private func teardownSocket() {
+        receiveTask?.cancel()
+        receiveTask = nil
+        pingTask?.cancel()
+        pingTask = nil
+        if let t = wsTask {
+            t.cancel(with: .goingAway, reason: nil)
+            wsTask = nil
+        }
+        wsSession?.invalidateAndCancel()
+        wsSession = nil
+    }
+
+    private func connect() {
+        guard !userStopped else { return }
+        teardownSocket()
+        connState = .connecting
+        do {
+            let req = try api.wsURLRequest()
+            let session = api.rawSessionForWS()
+            let task = session.webSocketTask(with: req)
+            wsSession = session
+            wsTask = task
+            task.resume()
+
+            receiveTask = Task { [weak self, weak task] in
+                guard let task else { return }
+                while !Task.isCancelled {
+                    do {
+                        let msg = try await task.receive()
+                        await self?.onMessage(msg, from: task)
+                    } catch {
+                        await self?.onSocketClosed(task)
+                        return
+                    }
+                }
+            }
+
+            pingTask = Task { [weak task] in
+                while !Task.isCancelled {
+                    try? await Task.sleep(nanoseconds: 20_000_000_000)
+                    guard !Task.isCancelled else { return }
+                    task?.sendPing { _ in }
+                }
+            }
+
+            sendJSON(["type": "subscribe", "request_id": UUID().uuidString, "session_id": sessionId])
+        } catch {
+            scheduleReconnect()
+        }
+    }
+
+    nonisolated func urlSession(_ session: URLSession, webSocket task: URLSessionWebSocketTask, didCloseWith closeCode: URLSessionWebSocketTask.CloseCode, reason: Data?) {
+        Task { @MainActor [weak self] in self?.onSocketClosed(task) }
+    }
+
+    nonisolated func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        if let ws = task as? URLSessionWebSocketTask {
+            Task { @MainActor [weak self] in self?.onSocketClosed(ws) }
+        }
+    }
+
+    private func onSocketClosed(_ task: URLSessionWebSocketTask) {
+        guard task === wsTask else { return }
+        teardownSocket()
+        if !userStopped {
+            connState = .offline
+            scheduleReconnect()
+        }
+    }
+
+    private func scheduleReconnect() {
+        guard !userStopped, reconnectTask == nil else { return }
+        connState = .offline
+        let delay = reconnectDelay
+        reconnectDelay = min(10_000_000_000, reconnectDelay * 2)
+        reconnectTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: delay)
+            guard !Task.isCancelled, let self, !self.userStopped else { return }
+            self.reconnectTask = nil
+            self.reconnectDelay = 1_500_000_000
+            self.connect()
+        }
+    }
+
+    private func sendJSON(_ obj: [String: Any]) {
+        guard let ws = wsTask,
+              let data = try? JSONSerialization.data(withJSONObject: obj, options: []),
+              let text = String(data: data, encoding: .utf8) else { return }
+        ws.send(.string(text)) { _ in }
+    }
+
+    private func onMessage(_ message: URLSessionWebSocketTask.Message, from task: URLSessionWebSocketTask) {
+        guard task === wsTask else { return }
+        var data: Data?
+        switch message {
+        case .string(let s): data = s.data(using: .utf8)
+        case .data(let d): data = d
+        @unknown default: return
+        }
+        guard let d = data,
+              let parsed = try? JSONSerialization.jsonObject(with: d),
+              let obj = parsed as? [String: Any] else { return }
+        handleFrame(obj)
+    }
+
+    private func handleFrame(_ f: [String: Any]) {
+        connState = .online
+        let type = f.s("type")
+        switch type {
+        case "ping":
+            sendJSON(["type": "pong"])
+        case "response":
+            if let code = f.i("code"), code != 0 {
+                errorText = f.s("msg", default: "Ошибка подписки (\(code))")
+            } else {
+                Task { [weak self] in await self?.refreshPending() }
+            }
+        case "turns":
+            rebuildFromSnapshot(f)
+            recomputeNow()
+        case "turn.started", "turn.ended":
+            let t = f.dict("turn")
+            let tid = t.s("turn_id")
+            ensureTurn(tid, ordinal: t.i("ordinal"))
+            if type == "turn.started" { isRunning = true } else { isRunning = false }
+            scheduleRecompute()
+        case "item.started", "item.ended":
+            let raw = f.dict("item")
+            let tid = f.s("turn_id", default: raw.s("turn_id"))
+            ensureTurn(tid, ordinal: nil)
+            let item = ChatItem.from(json: raw, turnId: tid)
+            if item.kind == .user {
+                localPending.removeAll { $0.id == item.id || $0.text == item.text }
+            }
+            if let existing = itemMap[item.id], existing.text.count > item.text.count, item.status == "running", existing.status == "running" {
+                var merged = item
+                merged.text = existing.text
+                merged.output = max(existing.output.count, item.output.count) == existing.output.count ? existing.output : item.output
+                itemMap[item.id] = merged
+            } else {
+                itemMap[item.id] = item
+            }
+            appendItemIdIfNeeded(item.id, to: tid)
+            scheduleRecompute()
+        case "item.delta":
+            let tid = f.s("turn_id")
+            let iid = f.s("item_id")
+            let field = f.s("field")
+            let delta = f.s("delta")
+            ensureTurn(tid, ordinal: nil)
+            var item = itemMap[iid] ?? ChatItem.placeholder(id: iid, turnId: tid, field: field, text: "")
+            item.status = "running"
+            if field == "text" {
+                if item.kind == .assistant && item.text.isEmpty && item.output.isEmpty { /* append normally */ }
+                item.text += delta
+            } else if field == "input_text" {
+                item.inputText += delta
+            } else {
+                item.output += delta
+            }
+            itemMap[iid] = item
+            appendItemIdIfNeeded(iid, to: tid)
+            scheduleRecompute()
+        case "item.removed":
+            let iid = f.s("item_id")
+            if let tid = turnIdContaining(iid) {
+                turnItems[tid]?.removeAll { $0 == iid }
+            }
+            itemMap.removeValue(forKey: iid)
+            scheduleRecompute()
+        case "agent":
+            let status = f.s("status")
+            isRunning = (status == "running")
+            agentModel = f.s("model")
+        case "interaction":
+            upsertInteraction(f)
+        case "notice":
+            let title = f.s("title")
+            let detail = f.s("detail")
+            showNotice(detail.isEmpty ? title : "\(title): \(detail)")
+        case "turns.failed":
+            errorText = f.s("msg", default: "Не удалось загрузить историю чата")
+        default:
+            break
+        }
+    }
+
+    private func ensureTurn(_ tid: String, ordinal: Int?) {
+        guard !tid.isEmpty else { return }
+        if turnItems[tid] == nil { turnItems[tid] = [] }
+        if !turnOrder.contains(tid) { turnOrder.append(tid) }
+        if let o = ordinal { turnOrdinals[tid] = o }
+    }
+
+    private func appendItemIdIfNeeded(_ iid: String, to tid: String) {
+        if turnItems[tid] == nil { turnItems[tid] = [] }
+        if !(turnItems[tid] ?? []).contains(iid) {
+            turnItems[tid, default: []].append(iid)
+        }
+    }
+
+    private func turnIdContaining(_ iid: String) -> String? {
+        for (k, v) in turnItems where v.contains(iid) { return k }
+        return nil
+    }
+
+    private func rebuildFromSnapshot(_ f: [String: Any]) {
+        turnOrder = []
+        turnOrdinals = [:]
+        turnItems = [:]
+        itemMap = [:]
+        var seenUserTexts = Set<String>()
+        for turn in f.arr("turns") {
+            let tid = turn.s("turn_id")
+            ensureTurn(tid, ordinal: turn.i("ordinal"))
+            for raw in turn.arr("items") {
+                let item = ChatItem.from(json: raw, turnId: tid)
+                if item.kind == .user { seenUserTexts.insert(item.text) }
+                itemMap[item.id] = item
+                turnItems[tid, default: []].append(item.id)
+            }
+        }
+        turnOrder.sort { (turnOrdinals[$0] ?? 0) < (turnOrdinals[$1] ?? 0) }
+        localPending.removeAll { seenUserTexts.contains($0.text) }
+    }
+
+    private func recomputeNow() {
+        var out: [ChatItem] = []
+        for tid in turnOrder {
+            for iid in turnItems[tid] ?? [] {
+                if let item = itemMap[iid] { out.append(item) }
+            }
+        }
+        let presentIds = Set(itemMap.keys)
+        for lp in localPending where !presentIds.contains(lp.id) {
+            out.append(lp)
+        }
+        items = out
+    }
+
+    private func scheduleRecompute() {
+        recomputeTask?.cancel()
+        recomputeTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 45_000_000)
+            guard !Task.isCancelled else { return }
+            self?.recomputeNow()
+        }
+    }
+
+    private func upsertInteraction(_ raw: [String: Any]) {
+        let vm = InteractionVM(raw: raw)
+        if vm.id.isEmpty { return }
+        if f_isPending(raw) {
+            if let idx = pending.firstIndex(where: { $0.id == vm.id }) {
+                pending[idx] = vm
+            } else {
+                pending.append(vm)
+            }
+        } else {
+            pending.removeAll { $0.id == vm.id }
+        }
+    }
+
+    private func f_isPending(_ raw: [String: Any]) -> Bool {
+        raw.s("status", default: "pending") == "pending"
+    }
+
+    private func showNotice(_ text: String) {
+        guard !text.isEmpty else { return }
+        noticeText = text
+        noticeTask?.cancel()
+        noticeTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 6_000_000_000)
+            guard !Task.isCancelled else { return }
+            self?.noticeText = nil
+        }
+    }
+
+    func refreshPending() async {
+        do {
+            let d = try await api.request(path: "/sessions/\(sessionId)/interactions", timeout: 20)
+            pending = d.arr("items").map { InteractionVM(raw: $0) }.filter { !$0.id.isEmpty }
+        } catch {}
+    }
+
+    func send(text rawText: String, model: String) async {
+        let text = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        errorText = nil
+        let tempId = "local-" + UUID().uuidString
+        let optimistic = ChatItem(id: tempId, turnId: "local", kind: .user, text: text, output: "", inputText: "", toolName: "", inputSummary: "", status: "ended", isError: false)
+        localPending.append(optimistic)
+        isRunning = true
+        recomputeNow()
+
+        do {
+            let pid = try await api.sendPrompt(sessionId: sessionId, text: text, model: model)
+            if !pid.isEmpty {
+                if let idx = localPending.firstIndex(where: { $0.id == tempId }) {
+                    localPending[idx].id = pid
+                }
+                activePromptId = pid
+            }
+            recomputeNow()
+        } catch is AuthRequiredError {
+            localPending.removeAll { $0.id == tempId }
+            isRunning = false
+            recomputeNow()
+            errorText = "Сессия входа истекла. Выйдите и войдите снова."
+        } catch {
+            localPending.removeAll { $0.id == tempId }
+            isRunning = false
+            recomputeNow()
+            errorText = error.localizedDescription
+        }
+    }
+
+    func abort() {
+        let pid = activePromptId
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                if let pid, !pid.isEmpty {
+                    try await self.api.abortPrompt(sessionId: self.sessionId, promptId: pid)
+                } else {
+                    _ = try await self.api.request(path: "/sessions/\(self.sessionId)/\(self.sessionId):cancel", method: "POST", body: [:], timeout: 25)
+                }
+            } catch {
+                // Статус синхронизируется по WS turn.ended / agent
+            }
+        }
+    }
+
+    func respondApproval(_ item: InteractionVM, decision: String, sessionScope: Bool = false) async {
+        do {
+            try await api.respondApproval(sessionId: sessionId, interactionId: item.id, decision: decision, sessionScope: sessionScope)
+            pending.removeAll { $0.id == item.id }
+        } catch {
+            errorText = error.localizedDescription
+        }
+    }
+
+    func respondQuestion(_ item: InteractionVM, answers: [String: Any], dismissed: Bool) async {
+        do {
+            try await api.respondQuestion(sessionId: sessionId, interactionId: item.id, answers: answers, dismissed: dismissed)
+            pending.removeAll { $0.id == item.id }
+        } catch {
+            errorText = error.localizedDescription
+        }
+    }
+}
