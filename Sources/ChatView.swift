@@ -52,6 +52,7 @@ struct ChatView: View {
     @State private var showTasksAgents = false
     @State private var showBashSheet = false
     @State private var showNewTaskFromChat = false
+    @State private var showReview = false
     @State private var mentionItems: [(path: String, name: String, isDir: Bool)] = []
     @State private var mentionQuery: String? = nil
     @State private var mentionTask: Task<Void, Never>? = nil
@@ -225,6 +226,7 @@ struct ChatView: View {
         Menu {
             Button { withAnimation { showChatSearch = true } } label: { Label(tr("Поиск в чате", "Find in chat"), systemImage: "magnifyingglass") }
             Divider()
+            Button { showReview = true } label: { Label(tr("Проверить изменения", "Review changes"), systemImage: "plus.forwardslash.minus") }
             Button { showNewTaskFromChat = true } label: { Label(tr("Новая задача (ветка / среда)", "New task (branch / env)"), systemImage: "plus.bubble") }
             Button { Task { await vm.runSessionAction("takeover") } } label: { Label(tr("Подхватить живую сессию", "Take over session"), systemImage: "hand.raised") }
             Button { showModels = true } label: { Label("Выбрать модель", systemImage: "sparkles") }
@@ -342,6 +344,7 @@ struct ChatView: View {
             }
             .sheet(isPresented: $showTasksAgents) { TasksAndAgentsSheet(items: vm.items) }
             .sheet(isPresented: $showNewTaskFromChat) { NewTaskSheet(onCreated: { sid in app.requestedSessionID = sid }).environmentObject(app) }
+            .sheet(isPresented: $showReview) { ReviewChangesSheet(sessionId: vm.sessionId, workspaceRoot: vm.workspaceRoot.isEmpty ? app.workspaceRoot : vm.workspaceRoot, repoRoot: vm.workspaceRoot.isEmpty ? app.workspaceRoot : vm.workspaceRoot).environmentObject(app) }
             .sheet(isPresented: $showBashSheet) { BashTasksSheet(items: bashItems) }
             .sheet(isPresented: $showGoalTools) { GoalAndToolsSheet(sessionId: vm.sessionId, api: app.api) }
             .sheet(isPresented: $showGit) { GitProjectSheet(api: app.api, sessionId: vm.sessionId) }
@@ -652,6 +655,14 @@ struct ChatView: View {
                         Text("Progress \(todoProgress.0)/\(todoProgress.1)").font(.system(size: 13, weight: .medium))
                     }
                     .foregroundStyle(.primary).padding(.horizontal, 11).padding(.vertical, 6)
+                    .background(Color(UIColor.secondarySystemBackground)).clipShape(RoundedRectangle(cornerRadius: 11))
+                }.buttonStyle(.plain)
+                Button { showReview = true } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "plus.forwardslash.minus").font(.system(size: 11))
+                        Text("Изм.").font(.system(size: 12, weight: .medium))
+                    }
+                    .foregroundStyle(.primary).padding(.horizontal, 10).padding(.vertical, 6)
                     .background(Color(UIColor.secondarySystemBackground)).clipShape(RoundedRectangle(cornerRadius: 11))
                 }.buttonStyle(.plain)
                 Spacer()

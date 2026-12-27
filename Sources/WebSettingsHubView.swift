@@ -442,6 +442,7 @@ struct AgentHubTab: View {
                     TextField("/home/denya", text: $app.workspaceRoot).font(.caption)
                     Button(tr("Обновить список проектов", "Refresh workspaces")) { app.loadWorkspaces() }.font(.caption)
                 }
+                PermissionRulesCard().environmentObject(app)
             }
             .padding(14)
         }
