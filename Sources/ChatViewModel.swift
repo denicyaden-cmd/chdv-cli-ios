@@ -191,9 +191,9 @@ final class ChatViewModel: NSObject, ObservableObject, URLSessionWebSocketDelega
                 while !Task.isCancelled {
                     do {
                         let msg = try await task.receive()
-                        await self?.onMessage(msg, from: task)
+                        self?.onMessage(msg, from: task)
                     } catch {
-                        await self?.onSocketClosed(task)
+                        self?.onSocketClosed(task)
                         return
                     }
                 }
@@ -213,7 +213,7 @@ final class ChatViewModel: NSObject, ObservableObject, URLSessionWebSocketDelega
         }
     }
 
-    nonisolated func urlSession(_ session: URLSession, webSocket task: URLSessionWebSocketTask, didCloseWith closeCode: URLSessionWebSocketTask.CloseCode, reason: Data?) {
+    nonisolated func urlSession(_ session: URLSession, webSocketTask task: URLSessionWebSocketTask, didCloseWith closeCode: URLSessionWebSocketTask.CloseCode, reason: Data?) {
         Task { @MainActor [weak self] in self?.onSocketClosed(task) }
     }
 

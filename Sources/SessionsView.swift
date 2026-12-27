@@ -180,7 +180,7 @@ struct SettingsSheet: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("Подключение к ноутбуку") {
+                Section(header: Text("Подключение к ноутбуку"), footer: Text("По умолчанию используется https://cli.cherfam.ru — работает и из дома, и через мобильный интернет. Ноутбук должен быть включён.")) {
                     TextField("https://cli.cherfam.ru", text: $serverURL)
                         .textInputAutocapitalization(.never)
                         .keyboardType(.URL)
@@ -188,8 +188,6 @@ struct SettingsSheet: View {
                     if savedHint {
                         Text("Адрес сохранён. Для применения войдите заново.").font(.caption).foregroundStyle(Brand.accent)
                     }
-                } footer: {
-                    Text("По умолчанию используется https://cli.cherfam.ru — работает и из дома, и через мобильный интернет. Ноутбук должен быть включён.")
                 }
 
                 Section("Безопасность") {

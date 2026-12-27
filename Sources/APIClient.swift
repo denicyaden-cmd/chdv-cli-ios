@@ -58,8 +58,8 @@ struct ModelOption: Identifiable, Hashable {
 }
 
 final class RedirectBlocker: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
-    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler completionHandler: @escaping (URLRequest?) -> Void) {
-        completionHandler(nil)
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler completion: @escaping (URLRequest?) -> Void) {
+        completion(nil)
     }
 }
 
