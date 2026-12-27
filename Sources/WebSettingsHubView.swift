@@ -641,7 +641,7 @@ struct AddSSHHostSheet: View {
 
     private func testConn() async {
         busy = true; defer { busy = false }
-        let r = await app.api.hubTestHost(wire: wire())
+        let r = (try? await app.api.hubTestHost(wire: wire())) ?? (false, "Сервер не ответил")
         testMsg = r.0 ? "Проверка соединения: OK" : "Ошибка подключения: \(r.1)"
     }
 

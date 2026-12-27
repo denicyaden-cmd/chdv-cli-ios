@@ -167,7 +167,7 @@ enum RichMarkdownParser {
                 }
             }
         }
-        codeCache.setObject(base.copy() as NSAttributedString, forKey: key)
+        codeCache.setObject(NSAttributedString(attributedString: base), forKey: key)
         return AttributedString(base)
     }
 }

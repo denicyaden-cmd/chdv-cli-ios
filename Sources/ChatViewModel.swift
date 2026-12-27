@@ -555,7 +555,7 @@ final class ChatViewModel: NSObject, ObservableObject, URLSessionWebSocketDelega
         return result
     }
 
-    private func recomputeNow() {
+    func recomputeNow() {
         recomputeScheduled = false
         lastRecompute = Date()
         var out: [ChatItem] = []
