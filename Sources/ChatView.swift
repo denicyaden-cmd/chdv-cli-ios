@@ -675,7 +675,6 @@ struct ChatView: View {
                     }
                 }
                 .padding(.horizontal, 12).padding(.bottom, 10).padding(.top, 2)
-            }
         }
         .background(cardBg)
         .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
