@@ -51,6 +51,15 @@ final class SessionsStore: ObservableObject {
         }
     }
 
+    func archiveAllActive() async {
+        let ids = activeItems.map { $0.id }
+        guard !ids.isEmpty else { return }
+        do {
+            try await api.archiveSessions(ids: ids)
+            await refresh()
+        } catch { errorText = "Архивация: \(error.localizedDescription)" }
+    }
+
     func archive(_ item: SessionVM) {
         activeItems.removeAll { $0.id == item.id }
         Task { try? await api.archiveSessions(ids: [item.id]); await refresh() }
@@ -148,6 +157,7 @@ struct SessionsTabView: View {
     @State private var selectionMode = false
     @State private var selectedIds: Set<String> = []
     @State private var confirmBulkDelete = false
+    @State private var confirmArchiveAll = false
     @State private var splitSelected: String?
 
     init(api: APIClient, selectedTab: Binding<Int>) {
@@ -206,6 +216,10 @@ struct SessionsTabView: View {
             }
             Button("Отмена", role: .cancel) { deleteTarget = nil }
         } message: { Text("История этой сессии будет удалена на сервере. Архивирование сохраняет сессию.") }
+        .alert("Перенести все активные сессии в архив?", isPresented: $confirmArchiveAll) {
+            Button("Все в архив") { Task { await store.archiveAllActive() } }
+            Button("Отмена", role: .cancel) {}
+        } message: { Text("Сессии не удаляются — их можно вернуть из вкладки «Архив».") }
         .alert("Удалить выбранные сессии (\(selectedIds.count))?", isPresented: $confirmBulkDelete) {
             Button(tr("Удалить", "Delete"), role: .destructive) {
                 let ids = selectedIds; selectedIds.removeAll(); selectionMode = false
@@ -348,6 +362,12 @@ struct SessionsTabView: View {
     private var toolbarContent: some ToolbarContent {
         ToolbarItem(placement: .topBarLeading) {
             Menu {
+                Button {
+                    confirmArchiveAll = true
+                } label: {
+                    Label("Все активные в архив", systemImage: "archivebox")
+                }
+                .disabled(store.activeItems.isEmpty)
                 Button(selectionMode ? "Выйти из выбора" : "Выбрать несколько") {
                     selectionMode.toggle(); if !selectionMode { selectedIds.removeAll() }
                 }

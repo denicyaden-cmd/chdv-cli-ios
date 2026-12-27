@@ -277,11 +277,22 @@ final class APIClient: @unchecked Sendable {
     func meta() async throws -> [String: Any] { try await request(path: "/meta", timeout: 20) }
 
     func sessions(archived: Bool = false) async throws -> [SessionVM] {
-        let d = try await request(path: archived ? "/sessions?archived=true" : "/sessions", timeout: 30)
-        return d.arr("items")
-            .map { SessionVM(json: $0) }
-            .filter { !$0.id.isEmpty && ($0.archived == archived) }
-            .sorted { $0.updatedAt > $1.updatedAt }
+        var collected: [SessionVM] = []
+        var token = ""
+        for _ in 0..<20 {
+            var path = archived ? "/sessions?archived=true&page_size=100" : "/sessions?archived=false&page_size=100"
+            if !token.isEmpty {
+                let enc = token.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? token
+                path += "&page_token=\(enc)"
+            }
+            let d = try await request(path: path, timeout: 30)
+            collected.append(contentsOf: d.arr("items").map { SessionVM(json: $0) }.filter { !$0.id.isEmpty && ($0.archived == archived) })
+            let next = d.s("next_page_token")
+            if !d.b("has_more") || next.isEmpty { break }
+            token = next
+        }
+        var seen = Set<String>()
+        return collected.filter { seen.insert($0.id).inserted }.sorted { $0.updatedAt > $1.updatedAt }
     }
 
     func createSession(workspaceRoot: String) async throws -> String {

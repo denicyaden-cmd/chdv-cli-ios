@@ -213,6 +213,21 @@ struct GeneralHubTab: View {
         })
     }
 
+    private func fontPresetPill(_ label: String, _ tf: String, _ cf: String) -> some View {
+        let active = transcriptFont == tf && codeFont == cf
+        return Button {
+            transcriptFont = tf; codeFont = cf
+        } label: {
+            Text(label).font(.system(size: 11.5, weight: active ? .semibold : .regular))
+                .lineLimit(1).minimumScaleFactor(0.8)
+                .frame(maxWidth: .infinity).padding(.vertical, 8)
+                .background(active ? Brand.accent.opacity(0.22) : Color.secondary.opacity(0.10))
+                .foregroundStyle(active ? Brand.accent : Color.primary)
+                .clipShape(Capsule())
+                .overlay(Capsule().stroke(active ? Brand.accent.opacity(0.5) : Color.clear, lineWidth: 1))
+        }.buttonStyle(.plain)
+    }
+
     private var fontPreset: String {
         if app.fontScale < 0.92 { return "small" }
         if app.fontScale < 1.08 { return "normal" }
@@ -289,17 +304,34 @@ struct GeneralHubTab: View {
                 }
 
                 CardBox(tr("Шрифты", "Typefaces and fonts")) {
-                    Picker(tr("Шрифт текста сообщений", "Transcript font"), selection: $transcriptFont) {
-                        Text(tr("Системный", "Default")).tag("default")
-                        Text(tr("С засечками", "Serif")).tag("serif")
-                        Text(tr("Округлый", "Rounded")).tag("rounded")
-                        Text(tr("Моноширинный", "Mono")).tag("mono")
+                    HStack(spacing: 6) {
+                        fontPresetPill("Веб", "default", "mono")
+                        fontPresetPill("Claude Code", "serif", "menlo")
+                        fontPresetPill("DeepSeek", "rounded", "menlo")
+                        fontPresetPill("ChDV", "mono", "mono")
+                    }
+                    Text("Готовые стили: Веб — классический системный; Claude Code — с засечками; DeepSeek — округлый; ChDV — технический моноширинный.")
+                        .font(.caption2).foregroundStyle(.secondary)
+                    Divider()
+                    HStack {
+                        Text("Шрифт текста").font(.subheadline)
+                        Spacer()
+                        Picker("", selection: $transcriptFont) {
+                            Text(tr("Системный (Веб)", "System")).tag("default")
+                            Text(tr("С засечками (Claude)", "Serif")).tag("serif")
+                            Text(tr("Округлый (DeepSeek)", "Rounded")).tag("rounded")
+                            Text(tr("Моноширинный (ChDV)", "Mono")).tag("mono")
+                        }.labelsHidden()
                     }
                     Divider()
-                    Picker(tr("Шрифт блоков кода", "Code font"), selection: $codeFont) {
-                        Text(tr("По умолчанию (SF Mono)", "Default (SF Mono)")).tag("mono")
-                        Text("Menlo").tag("menlo")
-                        Text("Courier").tag("courier")
+                    HStack {
+                        Text("Шрифт кода").font(.subheadline)
+                        Spacer()
+                        Picker("", selection: $codeFont) {
+                            Text("SF Mono").tag("mono")
+                            Text("Menlo").tag("menlo")
+                            Text("Courier").tag("courier")
+                        }.labelsHidden()
                     }
                 }
 
@@ -422,6 +454,7 @@ struct ProvidersHubTab: View {
     @State private var types: [String: String] = [:]
     @State private var search = ""
     @State private var showAdd = false
+    @State private var refreshingModels = false
 
     private var grouped: [(key: String, items: [ModelOption])] {
         var dict: [String: [ModelOption]] = [:]
@@ -453,6 +486,17 @@ struct ProvidersHubTab: View {
                 TextField(tr("Поиск провайдера или модели", "Search"), text: $search)
                     .padding(8).background(Color(UIColor.secondarySystemBackground)).clipShape(RoundedRectangle(cornerRadius: 8))
                     .font(.caption)
+                Button { Task { await refreshModels() } } label: {
+                    HStack(spacing: 8) {
+                        if refreshingModels { ProgressView().scaleEffect(0.75) } else { Image(systemName: "arrow.clockwise") }
+                        Text(refreshingModels ? "Обновляю модели…" : tr("Обновить модели", "Refresh models"))
+                        Spacer()
+                        Text("\(app.models.count)").font(.caption2).foregroundStyle(.secondary)
+                    }
+                    .font(.subheadline).padding(.horizontal, 10).padding(.vertical, 8)
+                    .background(Color.secondary.opacity(0.10)).clipShape(RoundedRectangle(cornerRadius: 10))
+                }
+                .buttonStyle(.plain).disabled(refreshingModels)
             }
             .padding(.horizontal, 14).padding(.top, 12)
 
@@ -483,6 +527,13 @@ struct ProvidersHubTab: View {
         .sheet(isPresented: $showAdd) {
             AddProviderSheet { app.loadModels(); Task { types = await app.api.hubProviderTypes() } }.environmentObject(app)
         }
+    }
+
+    private func refreshModels() async {
+        refreshingModels = true
+        defer { refreshingModels = false }
+        await app.refreshModelsAsync()
+        types = await app.api.hubProviderTypes()
     }
 }
 

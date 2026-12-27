@@ -50,6 +50,7 @@ struct ChatView: View {
     @State private var showGit = false
     @State private var showChanges = false
     @State private var showTasksAgents = false
+    @State private var showBashSheet = false
     @State private var showGoalTools = false
     @State private var shareBox: URLShareBox?
 
@@ -315,6 +316,7 @@ struct ChatView: View {
                 TurnChangesSheet(api: app.api, sessionId: vm.sessionId, turnOptions: vm.recentTurnsForHistory())
             }
             .sheet(isPresented: $showTasksAgents) { TasksAndAgentsSheet(items: vm.items) }
+            .sheet(isPresented: $showBashSheet) { BashTasksSheet(items: bashItems) }
             .sheet(isPresented: $showGoalTools) { GoalAndToolsSheet(sessionId: vm.sessionId, api: app.api) }
             .sheet(isPresented: $showGit) { GitProjectSheet(api: app.api, sessionId: vm.sessionId) }
             .sheet(item: $shareBox) { box in ShareURLsView(urls: box.urls) }
@@ -447,6 +449,25 @@ struct ChatView: View {
         }
     }
 
+    private var bashItems: [ChatItem] {
+        vm.items.filter { $0.kind == .tool && ($0.toolName.lowercased().contains("bash") || $0.toolName.lowercased().contains("shell")) }
+    }
+
+    private var bashIsRunning: Bool { bashItems.contains(where: { $0.isRunning }) }
+
+    private var todoProgress: (Int, Int) {
+        for item in vm.items.reversed() where item.kind == .tool && item.toolName.lowercased().contains("todo") {
+            if let arr = item.inputDict["todos"] as? [[String: Any]] ?? item.inputDict["items"] as? [[String: Any]] {
+                let done = arr.filter {
+                    let s = ($0.s("status")).lowercased()
+                    return s == "completed" || s == "done"
+                }.count
+                return (done, arr.count)
+            }
+        }
+        return (0, 0)
+    }
+
     private var cleanModelLabel: String {
         let raw = modelLabel
         if let range = raw.range(of: "·") {
@@ -464,6 +485,28 @@ struct ChatView: View {
         VStack(spacing: 6) {
             slashMenu
             queueBar
+
+            HStack(spacing: 8) {
+                Button { showBashSheet = true } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "terminal").font(.system(size: 13))
+                        Text("Bash").font(.system(size: 13, weight: .medium))
+                        if bashIsRunning { ProgressView().scaleEffect(0.6) }
+                    }
+                    .foregroundStyle(.primary).padding(.horizontal, 11).padding(.vertical, 6)
+                    .background(Color(UIColor.secondarySystemBackground)).clipShape(RoundedRectangle(cornerRadius: 11))
+                }.buttonStyle(.plain)
+                Button { showTasksAgents = true } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "list.bullet.rectangle").font(.system(size: 12))
+                        Text("Progress \(todoProgress.0)/\(todoProgress.1)").font(.system(size: 13, weight: .medium))
+                    }
+                    .foregroundStyle(.primary).padding(.horizontal, 11).padding(.vertical, 6)
+                    .background(Color(UIColor.secondarySystemBackground)).clipShape(RoundedRectangle(cornerRadius: 11))
+                }.buttonStyle(.plain)
+                Spacer()
+            }
+            .padding(.horizontal, 16)
 
             VStack(spacing: 10) {
                 if !attachments.isEmpty || !activeUploads.isEmpty {
@@ -510,15 +553,16 @@ struct ChatView: View {
                     }
                 }
 
-                HStack(alignment: .top) {
+                HStack(alignment: .center) {
                     TextField(tr("Введите сообщение…", "Type a message…"), text: $draft, axis: .vertical)
                         .lineLimit(2...8)
                         .font(.system(size: 16.5 * fontScale))
                         .lineSpacing(4)
-                        .frame(minHeight: 58, alignment: .topLeading)
-                        .padding(.top, attachments.isEmpty && activeUploads.isEmpty ? 4 : 2)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                         .focused($inputFocused)
+                    Spacer(minLength: 0)
                 }
+                .frame(minHeight: 52, alignment: .centerLeading)
                 .padding(.horizontal, 12)
 
                 HStack(spacing: 10) {
@@ -849,5 +893,47 @@ struct ChatView: View {
     private func exportPDF() {
         guard let u = ChatExporter.makePDFFile(title: title, text: vm.transcriptMarkdown()) else { return }
         shareBox = URLShareBox(urls: [u])
+    }
+}
+
+
+struct BashTasksSheet: View {
+    let items: [ChatItem]
+    @Environment(\.dismiss) private var dismiss
+    @State private var openIds: Set<String> = []
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if items.isEmpty {
+                    Text("В этой сессии пока нет выполненных команд Bash. Как только агент запустит команду, она появится здесь.").font(.caption).foregroundStyle(.secondary)
+                }
+                ForEach(items.reversed()) { it in
+                    VStack(alignment: .leading, spacing: 5) {
+                        Button {
+                            if openIds.contains(it.id) { openIds.remove(it.id) } else { openIds.insert(it.id) }
+                        } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: it.isError ? "xmark.circle.fill" : (it.isRunning ? "gearshape.2" : "terminal"))
+                                    .foregroundStyle(it.isError ? Color.red : (it.isRunning ? Brand.accent : Brand.cyan))
+                                Text(it.toolPreview.isEmpty ? "Команда" : it.toolPreview)
+                                    .font(.system(size: 12, design: .monospaced)).foregroundStyle(.primary).lineLimit(3)
+                                Spacer()
+                                Image(systemName: openIds.contains(it.id) ? "chevron.down" : "chevron.right").font(.caption2).foregroundStyle(.secondary)
+                            }
+                        }.buttonStyle(.plain)
+                        if openIds.contains(it.id) {
+                            Text(it.output.isEmpty ? "Вывода пока нет" : it.output)
+                                .font(.system(size: 11, design: .monospaced)).textSelection(.enabled)
+                                .padding(8).frame(maxWidth: .infinity, alignment: .leading)
+                                .background(Brand.codeBg).clipShape(RoundedRectangle(cornerRadius: 8))
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Bash · команды сессии")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Закрыть") { dismiss() } } }
+        }
     }
 }

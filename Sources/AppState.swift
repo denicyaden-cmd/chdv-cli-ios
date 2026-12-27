@@ -228,6 +228,10 @@ final class AppState: ObservableObject {
         loginError = nil
     }
 
+    func refreshModelsAsync() async {
+        if let list = try? await self.api.models() { self.models = list }
+    }
+
     func loadModels() {
         Task { [weak self] in
             guard let self else { return }
