@@ -56,4 +56,10 @@ final class CHDVCoreTests: XCTestCase {
         XCTAssertEqual(ModelCatalogLogic.filter(models: [m1, m2, m3], query: "", filter: "fav", favorites: [m2.alias]).first?.alias, m2.alias)
         XCTAssertEqual(ModelCatalogLogic.filter(models: [m1, m2, m3], query: "haiku", filter: "all", favorites: []).count, 1)
     }
+
+    func testTokenBalanceFormatting() {
+        XCTAssertEqual(ModelCatalogLogic.fullTokens(1110448701), "1 110 448 701")
+        XCTAssertTrue(ModelCatalogLogic.compactTokens(1_110_448_701).hasSuffix("млрд"))
+        XCTAssertTrue(ModelCatalogLogic.compactTokens(54_841_493).contains("млн"))
+    }
 }

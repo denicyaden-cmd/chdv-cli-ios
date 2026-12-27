@@ -1,5 +1,30 @@
 import Foundation
 
+struct ProviderModelSpend: Identifiable, Hashable {
+    var id: String { model }
+    let model: String
+    let tokens: Int
+    let requests: Int
+}
+
+struct ProviderBalanceVM: Identifiable, Hashable {
+    var id: String { name }
+    let name: String
+    let balance: Int
+    let spentToday: Int
+    let requestsToday: Int
+    let ok: Bool
+    let stale: Bool
+    let topModels: [ProviderModelSpend]
+}
+
+struct ProviderBalancesSummary {
+    let updated: Date
+    let total: Int
+    let spentToday: Int
+    let providers: [ProviderBalanceVM]
+}
+
 struct CIRunVM: Identifiable, Hashable {
     var id: String { name + url }
     let name: String
@@ -80,5 +105,24 @@ extension APIClient {
 
     func wtRemove(worktreePath: String) async throws {
         _ = try await toolsRequest(path: "/worktree/remove", method: "POST", body: ["worktree_path": worktreePath])
+    }
+
+    func providerBalances() async throws -> ProviderBalancesSummary {
+        let d = try await toolsRequest(path: "/provider/balances", method: "POST", body: [:])
+        let provs = d.arr("providers").map { p -> ProviderBalanceVM in
+            let tops = (p["top_models"] as? [[String: Any]] ?? []).map { t in
+                ProviderModelSpend(model: t.s("model"), tokens: t.i("tokens") ?? 0, requests: t.i("requests") ?? 0)
+            }
+            return ProviderBalanceVM(
+                name: p.s("name", default: "—"),
+                balance: p.i("balance") ?? 0,
+                spentToday: p.i("spent_today") ?? 0,
+                requestsToday: p.i("requests_today") ?? 0,
+                ok: p.b("ok"),
+                stale: p.b("stale"),
+                topModels: tops
+            )
+        }
+        return ProviderBalancesSummary(updated: Date(timeIntervalSince1970: TimeInterval(d.i("updated") ?? 0)), total: d.i("total") ?? 0, spentToday: d.i("spent_today") ?? 0, providers: provs)
     }
 }

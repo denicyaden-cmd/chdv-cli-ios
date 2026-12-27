@@ -2,6 +2,30 @@ import SwiftUI
 import UIKit
 
 enum ModelCatalogLogic {
+
+    static func fullTokens(_ n: Int) -> String {
+        let s = String(abs(n))
+        var out = ""
+        for (i, ch) in s.enumerated() {
+            if i > 0 && (s.count - i) % 3 == 0 { out.append(" ") }
+            out.append(ch)
+        }
+        return (n < 0 ? "−" : "") + out
+    }
+
+    static func compactTokens(_ n: Int) -> String {
+        let d = Double(abs(n))
+        let fmt: (Double, String) -> String = { v, u in
+            String(format: "%.1f", v).replacingOccurrences(of: ".", with: ",") + " " + u
+        }
+        let body: String
+        if d >= 1_000_000_000 { body = String(format: "%.2f млрд", d / 1_000_000_000).replacingOccurrences(of: ".", with: ",") }
+        else if d >= 1_000_000 { body = fmt(d / 1_000_000, "млн") }
+        else if d >= 10_000 { body = fmt(d / 1_000, "тыс.") }
+        else { body = String(abs(n)) }
+        return (n < 0 ? "−" : "") + body
+    }
+
     static func searchBlob(_ m: ModelOption) -> String {
         "\(m.display) \(m.alias) \(m.provider)".lowercased()
     }
@@ -55,6 +79,10 @@ struct ModelsTabView: View {
     @State private var lastUpdated: Date?
     @State private var serverDefaultModel = ""
     @State private var toast: String?
+    @State private var balances: ProviderBalancesSummary?
+    @State private var balanceLoading = false
+    @State private var balanceError = ""
+    @State private var expandedBalances: Set<String> = []
 
     private var accentIsLight: Bool { ThemeManager.isLightHex(Brand.palette.accent) }
 
@@ -98,6 +126,102 @@ struct ModelsTabView: View {
             Text(letter.isEmpty ? "✦" : letter).font(.system(size: size * 0.44, weight: .bold, design: .rounded)).foregroundStyle(.white)
         }
         .frame(width: size, height: size)
+    }
+
+
+    private var activeProviderName: String {
+        heroModel?.provider ?? ""
+    }
+
+    private var balanceCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Image(systemName: "chart.bar.fill").font(.subheadline).foregroundStyle(Brand.accent)
+                Text("Баланс токенов").font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
+                Spacer()
+                if balanceLoading { ProgressView().scaleEffect(0.7) }
+                Button {
+                    Task { await loadBalances() }
+                } label: {
+                    Image(systemName: "arrow.clockwise").font(.caption).foregroundStyle(Brand.accent)
+                }
+                .buttonStyle(.plain)
+            }
+            if let b = balances {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(ModelCatalogLogic.fullTokens(b.total)).font(.title3.weight(.bold)).foregroundStyle(.primary)
+                    Spacer()
+                    if b.spentToday > 0 {
+                        Text("−\(ModelCatalogLogic.compactTokens(b.spentToday)) сегодня")
+                            .font(.caption.weight(.semibold)).foregroundStyle(Color(hex: "F59E0B"))
+                            .padding(.horizontal, 8).padding(.vertical, 3)
+                            .background(Capsule().fill(Color(hex: "F59E0B").opacity(0.14)))
+                    }
+                }
+                ForEach(b.providers) { p in providerBalanceRow(p, isActive: !activeProviderName.isEmpty && p.name.lowercased() == activeProviderName.lowercased()) }
+                HStack {
+                    Text("Обновляется сборщиком раз в 5 мин").font(.caption2).foregroundStyle(.secondary)
+                    Spacer()
+                    if b.updated.timeIntervalSince1970 > 0 {
+                        Text(b.updated.formatted(date: .omitted, time: .shortened)).font(.caption2).foregroundStyle(.secondary)
+                    }
+                }
+            } else if !balanceError.isEmpty {
+                HStack {
+                    Text(balanceError).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                    Spacer()
+                    Button("Повторить") { Task { await loadBalances() } }.font(.caption.weight(.semibold)).foregroundStyle(Brand.accent)
+                }
+            } else {
+                Text("Загружаю балансы провайдеров…").font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .padding(14)
+        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Brand.card).overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(Color.white.opacity(0.06), lineWidth: 1)))
+    }
+
+    private func providerBalanceRow(_ p: ProviderBalanceVM, isActive: Bool) -> some View {
+        let open = expandedBalances.contains(p.name)
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Circle().fill(!p.ok ? Color.red : (p.stale ? Color.orange : Color.green)).frame(width: 7, height: 7)
+                Text(p.name).font(.subheadline.weight(.medium)).foregroundStyle(.primary).lineLimit(1)
+                if isActive {
+                    Text("текущий").font(.caption2.weight(.semibold)).foregroundStyle(Brand.accent)
+                        .padding(.horizontal, 6).padding(.vertical, 2)
+                        .background(Capsule().fill(Brand.accent.opacity(0.14)))
+                }
+                Spacer()
+                Text(ModelCatalogLogic.fullTokens(p.balance)).font(.subheadline.monospacedDigit().weight(.semibold)).foregroundStyle(.primary)
+                if !p.topModels.isEmpty {
+                    Image(systemName: open ? "chevron.up" : "chevron.down").font(.caption2).foregroundStyle(.secondary)
+                }
+            }
+            if p.spentToday > 0 || p.requestsToday > 0 {
+                Text("расход сегодня: \(ModelCatalogLogic.compactTokens(p.spentToday)) · запросов: \(p.requestsToday)")
+                    .font(.caption2).foregroundStyle(.secondary)
+            }
+            if open && !p.topModels.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(p.topModels) { m in
+                        HStack {
+                            Text(m.model).font(.caption2.monospaced()).foregroundStyle(.secondary).lineLimit(1)
+                            Spacer()
+                            Text(ModelCatalogLogic.fullTokens(m.tokens)).font(.caption2.monospacedDigit()).foregroundStyle(.primary)
+                        }
+                    }
+                }
+                .padding(.top, 2)
+            }
+        }
+        .padding(.vertical, 4)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            if p.topModels.isEmpty { return }
+            withAnimation(.easeInOut(duration: 0.18)) {
+                if expandedBalances.contains(p.name) { expandedBalances.remove(p.name) } else { expandedBalances.insert(p.name) }
+            }
+        }
     }
 
     private var heroCard: some View {
@@ -329,6 +453,7 @@ struct ModelsTabView: View {
                     LazyVStack(alignment: .leading, spacing: 14) {
                         heroCard.padding(.horizontal, 16)
                         serverDefaultRow.padding(.horizontal, 16)
+                        balanceCard.padding(.horizontal, 16)
                         chipBar.padding(.vertical, 2)
                         if app.models.isEmpty && !hasLoadedOnce {
                             skeletonView.padding(.horizontal, 16)
@@ -416,5 +541,17 @@ struct ModelsTabView: View {
         if let lastUpdated { UserDefaults.standard.set(lastUpdated.timeIntervalSince1970, forKey: "chdv.modelsUpdatedAt") }
         isRefreshing = false
         hasLoadedOnce = true
+        await loadBalances()
+    }
+
+    private func loadBalances() async {
+        balanceLoading = true
+        do {
+            balances = try await app.api.providerBalances()
+            balanceError = ""
+        } catch {
+            if balances == nil { balanceError = "Не удалось получить баланс: \(error.localizedDescription)" }
+        }
+        balanceLoading = false
     }
 }
