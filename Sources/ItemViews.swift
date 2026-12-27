@@ -261,6 +261,7 @@ struct ChatItemRow: View {
                     Button { onUserAction?("copy", item) } label: { Label("Копировать", systemImage: "doc.on.doc") }
                     Button { onUserAction?("edit", item) } label: { Label("Редактировать…", systemImage: "pencil") }
                     Button { onUserAction?("retry", item) } label: { Label("Повторить запрос", systemImage: "arrow.clockwise") }
+                    Button { onUserAction?("fork", item) } label: { Label("Ответвить отсюда (Fork)", systemImage: "arrow.triangle.branch") }
                     Button(role: .destructive) { onUserAction?("undo", item) } label: { Label("Откатить этот ход (undo)", systemImage: "arrow.uturn.backward.circle") }
                 }
             }

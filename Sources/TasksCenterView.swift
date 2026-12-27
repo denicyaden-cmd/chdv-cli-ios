@@ -59,6 +59,7 @@ struct TasksCenterView: View {
     @StateObject private var store: TasksCenterStore
     @State private var path = NavigationPath()
     @State private var creating = false
+    @State private var showNewTask = false
 
     init(api: APIClient) {
         _store = StateObject(wrappedValue: TasksCenterStore(api: api))
@@ -128,6 +129,15 @@ struct TasksCenterView: View {
                             }
 
                             HStack(spacing: 12) {
+                                Button {
+                                    Task {
+                                        try? await app.api.runSessionAction(sessionId: card.id, action: "takeover", body: [:])
+                                        path.append(card.session.id)
+                                    }
+                                } label: {
+                                    Label("Подхватить", systemImage: "hand.raised")
+                                        .font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                                }.buttonStyle(.plain)
                                 Button { path.append(card.session.id) } label: {
                                     Label("Открыть чат", systemImage: "bubble.left")
                                         .font(.caption.weight(.medium)).padding(.horizontal, 12).padding(.vertical, 7)
@@ -155,9 +165,10 @@ struct TasksCenterView: View {
                 ChatView(sessionId: sid, api: app.api, title: store.items.first(where: { $0.id == sid })?.session.displayTitle ?? "Сессия")
                     .environmentObject(app)
             }
-            .toolbar {
+            .sheet(isPresented: $showNewTask) { NewTaskSheet(onCreated: { sid in app.requestedSessionID = sid }).environmentObject(app) }
+        .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button { createQuick() } label: {
+                    Button { showNewTask = true } label: {
                         if creating { ProgressView().scaleEffect(0.8) } else { Image(systemName: "plus.bubble.fill") }
                     }.disabled(creating)
                 }

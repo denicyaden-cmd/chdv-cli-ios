@@ -291,6 +291,28 @@ final class APIClient: @unchecked Sendable {
         }
     }
 
+    func toolsRequest(path: String, method: String = "POST", body: [String: Any] = [:]) async throws -> [String: Any] {
+        guard let url = URL(string: cleanBase + "/chdv-git-api" + path) else { throw ClientError(message: "Некорректный URL сервиса") }
+        var req = URLRequest(url: url)
+        req.httpMethod = method
+        req.timeoutInterval = 180
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        req.httpBody = try JSONSerialization.data(withJSONObject: body, options: [])
+        if !cookieHeader.isEmpty { req.setValue(cookieHeader, forHTTPHeaderField: "Cookie") }
+        let (data, http) = try await perform(req: req)
+        if http.statusCode == 401 || (300..<400).contains(http.statusCode) {
+            throw AuthRequiredError()
+        }
+        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw ClientError(message: "Сервис вернул не-JSON ответ (HTTP \(http.statusCode))")
+        }
+        if !(obj["ok"] as? Bool ?? false) {
+            throw ClientError(message: obj.s("error", default: "Операция не выполнена"))
+        }
+        return obj
+    }
+
     func meta() async throws -> [String: Any] { try await request(path: "/meta", timeout: 20) }
 
     func sessions(archived: Bool = false) async throws -> [SessionVM] {

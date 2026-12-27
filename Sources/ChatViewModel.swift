@@ -223,6 +223,8 @@ final class ChatViewModel: NSObject, ObservableObject, URLSessionWebSocketDelega
         } catch { errorText = error.localizedDescription }
     }
 
+    func turnIndex(for item: ChatItem) -> Int? { turnOrdinals[item.turnId] }
+
     func undoTurn(_ turnId: String) async {
         guard !turnId.isEmpty, !turnId.hasPrefix("local") else {
             errorText = "Этот ход ещё не сохранён на сервере"; return
