@@ -293,6 +293,7 @@ final class APIClient: @unchecked Sendable {
         guard let url = URL(string: cleanBase + "/api/v1/files") else { throw ClientError(message: "Некорректный URL файлов") }
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
+        req.httpBody = body
         req.timeoutInterval = 120
         req.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
         if !cookieHeader.isEmpty { req.setValue(cookieHeader, forHTTPHeaderField: "Cookie") }

@@ -25,10 +25,6 @@ struct ChatView: View {
         self.title = title
     }
 
-    private var photoToken: String {
-        photoItem?.itemIdentifier ?? ""
-    }
-
     private var lastLen: Int {
         guard let last = vm.items.last else { return 0 }
         return last.text.count + last.output.count + last.inputText.count
@@ -195,8 +191,8 @@ struct ChatView: View {
         .onChange(of: scenePhase) { _, newPhase in
             if newPhase == .active, vm.connState != .online { vm.reconnectNow() }
         }
-        .onChange(of: photoToken) { _, token in
-            guard !token.isEmpty, let item = photoItem else { return }
+        .onChange(of: photoItem) { _, item in
+            guard let item else { return }
             Task { @MainActor in
                 await handlePhoto(item)
                 photoItem = nil
