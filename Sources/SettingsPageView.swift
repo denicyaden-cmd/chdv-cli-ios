@@ -24,7 +24,7 @@ struct SettingsPageView: View {
 
     var body: some View {
         Form {
-            Section(header: Text("Подключение к ноутбуку")) {
+            Section(header: Text("Подключение к серверу")) {
                 TextField("https://cli.cherfam.ru", text: $serverURL)
                     .textInputAutocapitalization(.never)
                     .keyboardType(.URL)
@@ -40,7 +40,7 @@ struct SettingsPageView: View {
                     Task { await app.checkConnection() }
                 } label: {
                     HStack {
-                        Text(app.checkingConnection ? "Проверяю…" : "Проверить связь с ноутбуком")
+                        Text(app.checkingConnection ? "Проверяю…" : "Проверить связь с сервером")
                         Spacer()
                         if app.checkingConnection { ProgressView().scaleEffect(0.8) }
                     }
@@ -53,9 +53,9 @@ struct SettingsPageView: View {
                 }
             }
 
-            Section(header: Text("Рабочая папка для новых сессий"), footer: Text("Новые сессии, созданные с телефона, открываются в этой папке на ноутбуке.")) {
+            Section(header: Text("Рабочая папка для новых сессий"), footer: Text("Новые сессии, созданные с телефона, открываются в этой папке на сервере.")) {
                 if !app.workspaces.isEmpty {
-                    Picker("Из проектов ноутбука", selection: $app.workspaceRoot) {
+                    Picker("Из проектов сервера", selection: $app.workspaceRoot) {
                         ForEach(app.workspaces) { w in
                             Text("\(w.name) (\(w.root))").tag(w.root)
                         }
@@ -66,7 +66,7 @@ struct SettingsPageView: View {
                     .pickerStyle(.navigationLink)
                     .onChange(of: app.workspaceRoot) { _, _ in app.markWorkspacePicked() }
                 }
-                TextField("Путь папки на ноутбуке", text: $app.workspaceRoot)
+                TextField("Путь папки на сервере", text: $app.workspaceRoot)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .font(.caption)

@@ -215,7 +215,7 @@ final class AppState: ObservableObject {
         if error is AuthRequiredError { return "Нужно войти заново (истекла сессия входа)" }
         if let ce = error as? ClientError { return ce.message }
         let s = String(describing: error)
-        if s.contains("timed out") { return "Таймаут соединения — ноутбук выключен или недоступен по сети" }
-        return "Нет связи с ноутбуком. Проверьте, что ноутбук включён и служба chdv-web запущена."
+        if s.contains("timed out") { return "Таймаут соединения — сервер выключен или недоступен по сети" }
+        return "Нет связи с сервером. Проверьте, что сервер включён и доступен по сети."
     }
 }

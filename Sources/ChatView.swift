@@ -39,7 +39,7 @@ struct ChatView: View {
             if vm.connState != .online {
                 HStack(spacing: 8) {
                     ProgressView().scaleEffect(0.8)
-                    Text(vm.connState == .connecting ? "Подключение к ноутбуку…" : "Нет связи с ноутбуком. Переподключение…")
+                    Text(vm.connState == .connecting ? "Подключение к серверу…" : "Нет связи с сервером. Переподключение…")
                         .font(.caption)
                     Spacer()
                     Button("Повторить") { vm.reconnectNow() }.font(.caption.weight(.medium))

@@ -78,7 +78,7 @@ struct LoginView: View {
                             Text("ChDV").font(.system(size: 30, weight: .bold)).foregroundStyle(.white)
                             Text("CLI").font(.system(size: 30, weight: .bold)).foregroundStyle(Brand.mint)
                         }
-                        Text("Нативный агент на твоём ноутбуке").font(.subheadline).foregroundStyle(.secondary)
+                        Text("Нативный агент на твоём сервере").font(.subheadline).foregroundStyle(.secondary)
                     }
 
                     VStack(spacing: 12) {
