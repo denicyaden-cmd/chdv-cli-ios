@@ -59,13 +59,13 @@ struct ChatItem: Identifiable {
 
     static func summarizeInput(_ any: Any?, limit: Int = 150) -> String {
         if let str = any as? String {
-            let first = str.split(separator: "\n").first.map(String.init) ?? ""
+            let first = str.components(separatedBy: "\n").first ?? ""
             return String(first.prefix(limit))
         }
         if let dict = any as? [String: Any] {
             for key in ["command", "file_path", "path", "pattern", "query", "prompt", "url", "description"] {
                 if let v = dict[key] as? String, !v.isEmpty {
-                    let first = v.split(separator: "\n").first.map(String.init) ?? ""
+                    let first = v.components(separatedBy: "\n").first ?? ""
                     return String(first.prefix(limit))
                 }
             }
@@ -79,10 +79,9 @@ struct ChatItem: Identifiable {
 
     static func displayBlock(_ any: Any?) -> String {
         if let str = any as? String { return str }
-        if let dict = any as? [String: Any] {
-            if let data = try? JSONSerialization.data(withJSONObject: dict, options: [.prettyPrinted]),
-               let s = String(data: data, encoding: .utf8) { return String(s.prefix(2000)) }
-        }
+        if let dict = any as? [String: Any],
+           let data = try? JSONSerialization.data(withJSONObject: dict, options: [.prettyPrinted]),
+           let s = String(data: data, encoding: .utf8) { return String(s.prefix(2000)) }
         if let arr = any as? [[String: Any]],
            let data = try? JSONSerialization.data(withJSONObject: arr, options: [.prettyPrinted]),
            let s = String(data: data, encoding: .utf8) { return String(s.prefix(2000)) }
@@ -112,9 +111,16 @@ final class ChatViewModel: NSObject, ObservableObject, URLSessionWebSocketDelega
     @Published var pending: [InteractionVM] = []
     @Published var isRunning = false
     @Published var agentModel = ""
+    @Published var contextTokens = 0
+    @Published var contextMax = 0
+    @Published var hasMoreTurns = false
+    @Published var loadingOlder = false
     @Published var connState: ConnState = .connecting
     @Published var errorText: String?
     @Published var noticeText: String?
+
+    var sessionTitle = "Сессия"
+    var onLocalNotify: ((String, String) -> Void)?
 
     private var wsTask: URLSessionWebSocketTask?
     private var wsSession: URLSession?
@@ -125,6 +131,9 @@ final class ChatViewModel: NSObject, ObservableObject, URLSessionWebSocketDelega
     private var noticeTask: Task<Void, Never>?
     private var userStopped = false
     private var reconnectDelay: UInt64 = 1_500_000_000
+    private let bootTime = Date()
+    private var activeTurnSinceBoot = false
+    private var didTagSession = false
 
     private var turnOrder: [String] = []
     private var turnOrdinals: [String: Int] = [:]
@@ -154,6 +163,7 @@ final class ChatViewModel: NSObject, ObservableObject, URLSessionWebSocketDelega
     }
 
     func reconnectNow() {
+        DiagLog.add("WS: ручное переподключение")
         reconnectTask?.cancel()
         reconnectTask = nil
         reconnectDelay = 1_500_000_000
@@ -185,6 +195,7 @@ final class ChatViewModel: NSObject, ObservableObject, URLSessionWebSocketDelega
             wsSession = session
             wsTask = task
             task.resume()
+            DiagLog.add("WS: подключение к \(sessionId.prefix(18))")
 
             receiveTask = Task { [weak self, weak task] in
                 guard let task else { return }
@@ -225,6 +236,7 @@ final class ChatViewModel: NSObject, ObservableObject, URLSessionWebSocketDelega
 
     private func onSocketClosed(_ task: URLSessionWebSocketTask) {
         guard task === wsTask else { return }
+        DiagLog.add("WS: соединение закрыто/оборвалось")
         teardownSocket()
         if !userStopped {
             connState = .offline
@@ -237,6 +249,7 @@ final class ChatViewModel: NSObject, ObservableObject, URLSessionWebSocketDelega
         connState = .offline
         let delay = reconnectDelay
         reconnectDelay = min(10_000_000_000, reconnectDelay * 2)
+        DiagLog.add("WS: переподключение через \(Int(delay / 1_000_000_000)) с")
         reconnectTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: delay)
             guard !Task.isCancelled, let self, !self.userStopped else { return }
@@ -275,8 +288,10 @@ final class ChatViewModel: NSObject, ObservableObject, URLSessionWebSocketDelega
             sendJSON(["type": "pong"])
         case "response":
             if let code = f.i("code"), code != 0 {
+                DiagLog.add("WS response ошибка \(code): \(f.s("msg"))")
                 errorText = f.s("msg", default: "Ошибка подписки (\(code))")
             } else {
+                DiagLog.add("WS: подписка принята")
                 Task { [weak self] in await self?.refreshPending() }
             }
         case "turns":
@@ -286,7 +301,16 @@ final class ChatViewModel: NSObject, ObservableObject, URLSessionWebSocketDelega
             let t = f.dict("turn")
             let tid = t.s("turn_id")
             ensureTurn(tid, ordinal: t.i("ordinal"))
-            if type == "turn.started" { isRunning = true } else { isRunning = false }
+            if type == "turn.started" {
+                isRunning = true
+                activeTurnSinceBoot = true
+            } else {
+                isRunning = false
+                if activeTurnSinceBoot {
+                    onLocalNotify?("Ответ готов", sessionTitle)
+                    activeTurnSinceBoot = false
+                }
+            }
             scheduleRecompute()
         case "item.started", "item.ended":
             let raw = f.dict("item")
@@ -299,7 +323,6 @@ final class ChatViewModel: NSObject, ObservableObject, URLSessionWebSocketDelega
             if let existing = itemMap[item.id], existing.text.count > item.text.count, item.status == "running", existing.status == "running" {
                 var merged = item
                 merged.text = existing.text
-                merged.output = max(existing.output.count, item.output.count) == existing.output.count ? existing.output : item.output
                 itemMap[item.id] = merged
             } else {
                 itemMap[item.id] = item
@@ -314,28 +337,25 @@ final class ChatViewModel: NSObject, ObservableObject, URLSessionWebSocketDelega
             ensureTurn(tid, ordinal: nil)
             var item = itemMap[iid] ?? ChatItem.placeholder(id: iid, turnId: tid, field: field, text: "")
             item.status = "running"
-            if field == "text" {
-                if item.kind == .assistant && item.text.isEmpty && item.output.isEmpty { /* append normally */ }
-                item.text += delta
-            } else if field == "input_text" {
-                item.inputText += delta
-            } else {
-                item.output += delta
-            }
+            if field == "text" { item.text += delta }
+            else if field == "input_text" { item.inputText += delta }
+            else { item.output += delta }
             itemMap[iid] = item
             appendItemIdIfNeeded(iid, to: tid)
             scheduleRecompute()
         case "item.removed":
             let iid = f.s("item_id")
-            if let tid = turnIdContaining(iid) {
-                turnItems[tid]?.removeAll { $0 == iid }
-            }
+            if let tid = turnIdContaining(iid) { turnItems[tid]?.removeAll { $0 == iid } }
             itemMap.removeValue(forKey: iid)
             scheduleRecompute()
         case "agent":
             let status = f.s("status")
             isRunning = (status == "running")
+            if isRunning { activeTurnSinceBoot = true }
             agentModel = f.s("model")
+        case "context":
+            contextTokens = f.i("context_tokens") ?? 0
+            contextMax = f.i("max_context_tokens") ?? 0
         case "interaction":
             upsertInteraction(f)
         case "notice":
@@ -344,6 +364,7 @@ final class ChatViewModel: NSObject, ObservableObject, URLSessionWebSocketDelega
             showNotice(detail.isEmpty ? title : "\(title): \(detail)")
         case "turns.failed":
             errorText = f.s("msg", default: "Не удалось загрузить историю чата")
+            DiagLog.add("WS turns.failed: \(errorText ?? "")")
         default:
             break
         }
@@ -369,12 +390,31 @@ final class ChatViewModel: NSObject, ObservableObject, URLSessionWebSocketDelega
     }
 
     private func rebuildFromSnapshot(_ f: [String: Any]) {
-        turnOrder = []
-        turnOrdinals = [:]
-        turnItems = [:]
-        itemMap = [:]
+        let snapTurns = f.arr("turns")
+        hasMoreTurns = f.b("has_more")
+        let snapIds = Set(snapTurns.map { $0.s("turn_id") })
+        let minSnapOrd = snapTurns.map { $0.i("ordinal") ?? Int.max }.min() ?? Int.max
+
+        // Сохраняем старые страницы, подгруженные пользователем вручную и не входящие в этот снапшот
+        let olderIds = turnOrder.filter { tid in
+            !snapIds.contains(tid) && (turnOrdinals[tid] ?? Int.max) < minSnapOrd
+        }
+
+        var keepItemMap: [String: ChatItem] = [:]
+        for tid in olderIds {
+            for iid in turnItems[tid] ?? [] {
+                if let m = itemMap[iid] { keepItemMap[iid] = m }
+            }
+        }
+
+        turnOrder = olderIds
+        var keepTurnItems: [String: [String]] = [:]
+        for tid in olderIds { keepTurnItems[tid] = turnItems[tid] ?? [] }
+        turnItems = keepTurnItems
+        itemMap = keepItemMap
+
         var seenUserTexts = Set<String>()
-        for turn in f.arr("turns") {
+        for turn in snapTurns {
             let tid = turn.s("turn_id")
             ensureTurn(tid, ordinal: turn.i("ordinal"))
             for raw in turn.arr("items") {
@@ -396,9 +436,7 @@ final class ChatViewModel: NSObject, ObservableObject, URLSessionWebSocketDelega
             }
         }
         let presentIds = Set(itemMap.keys)
-        for lp in localPending where !presentIds.contains(lp.id) {
-            out.append(lp)
-        }
+        for lp in localPending where !presentIds.contains(lp.id) { out.append(lp) }
         items = out
     }
 
@@ -414,19 +452,18 @@ final class ChatViewModel: NSObject, ObservableObject, URLSessionWebSocketDelega
     private func upsertInteraction(_ raw: [String: Any]) {
         let vm = InteractionVM(raw: raw)
         if vm.id.isEmpty { return }
-        if f_isPending(raw) {
+        if vm.raw.s("status", default: "pending") == "pending" {
             if let idx = pending.firstIndex(where: { $0.id == vm.id }) {
                 pending[idx] = vm
             } else {
                 pending.append(vm)
+                if Date().timeIntervalSince(bootTime) > 4 {
+                    onLocalNotify?(vm.kind == "approval" ? "Агент ждёт разрешения" : "Агент ждёт ответа", sessionTitle)
+                }
             }
         } else {
             pending.removeAll { $0.id == vm.id }
         }
-    }
-
-    private func f_isPending(_ raw: [String: Any]) -> Bool {
-        raw.s("status", default: "pending") == "pending"
     }
 
     private func showNotice(_ text: String) {
@@ -447,22 +484,54 @@ final class ChatViewModel: NSObject, ObservableObject, URLSessionWebSocketDelega
         } catch {}
     }
 
-    func send(text rawText: String, model: String) async {
+    func loadOlder() async {
+        guard !loadingOlder, hasMoreTurns, let minOrd = turnOrdinals.values.min() else { return }
+        loadingOlder = true
+        defer { loadingOlder = false }
+        do {
+            let page = try await api.olderTurns(sessionId: sessionId, beforeOrdinal: minOrd)
+            hasMoreTurns = page.hasMore
+            var inserted = 0
+            for turn in page.turns {
+                let tid = turn.s("turn_id")
+                guard !turnOrder.contains(tid) else { continue }
+                ensureTurn(tid, ordinal: turn.i("ordinal"))
+                for raw in turn.arr("items") {
+                    let item = ChatItem.from(json: raw, turnId: tid)
+                    itemMap[item.id] = item
+                    turnItems[tid, default: []].append(item.id)
+                }
+                inserted += 1
+            }
+            turnOrder.sort { (turnOrdinals[$0] ?? 0) < (turnOrdinals[$1] ?? 0) }
+            recomputeNow()
+            DiagLog.add("Подгружено ранних ходов: \(inserted)")
+        } catch {
+            errorText = error.localizedDescription
+            DiagLog.add("loadOlder ошибка: \(error.localizedDescription)")
+        }
+    }
+
+    func send(text rawText: String, model: String, permissionMode: String, planMode: Bool, thinking: String, attachments: [UploadedFile], maxNotify: Bool) async {
         let text = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
+        guard !text.isEmpty || !attachments.isEmpty else { return }
         errorText = nil
+        if !didTagSession {
+            didTagSession = true
+            Task { await api.tagSessionIOS(sessionId: sessionId, maxNotify: maxNotify) }
+        }
+        let preview = text.isEmpty ? "Вложение (\(attachments.count))" : text
         let tempId = "local-" + UUID().uuidString
-        let optimistic = ChatItem(id: tempId, turnId: "local", kind: .user, text: text, output: "", inputText: "", toolName: "", inputSummary: "", status: "ended", isError: false)
+        let optimistic = ChatItem(id: tempId, turnId: "local", kind: .user, text: preview, output: "", inputText: "", toolName: "", inputSummary: "", status: "ended", isError: false)
         localPending.append(optimistic)
         isRunning = true
+        activeTurnSinceBoot = true
         recomputeNow()
 
         do {
-            let pid = try await api.sendPrompt(sessionId: sessionId, text: text, model: model)
+            let pid = try await api.sendPrompt(sessionId: sessionId, text: text, model: model, permissionMode: permissionMode, planMode: planMode, thinking: thinking, attachments: attachments)
             if !pid.isEmpty {
-                if let idx = localPending.firstIndex(where: { $0.id == tempId }) {
-                    localPending[idx].id = pid
-                }
+                if let idx = localPending.firstIndex(where: { $0.id == tempId }) { localPending[idx].id = pid }
                 activePromptId = pid
             }
             recomputeNow()
@@ -470,12 +539,13 @@ final class ChatViewModel: NSObject, ObservableObject, URLSessionWebSocketDelega
             localPending.removeAll { $0.id == tempId }
             isRunning = false
             recomputeNow()
-            errorText = "Сессия входа истекла. Выйдите и войдите снова."
+            errorText = "Сессия входа истекла. Выйдите в Настройках и войдите снова."
         } catch {
             localPending.removeAll { $0.id == tempId }
             isRunning = false
             recomputeNow()
             errorText = error.localizedDescription
+            DiagLog.add("send prompt ошибка: \(error.localizedDescription)")
         }
     }
 
@@ -487,12 +557,40 @@ final class ChatViewModel: NSObject, ObservableObject, URLSessionWebSocketDelega
                 if let pid, !pid.isEmpty {
                     try await self.api.abortPrompt(sessionId: self.sessionId, promptId: pid)
                 } else {
-                    _ = try await self.api.request(path: "/sessions/\(self.sessionId)/\(self.sessionId):cancel", method: "POST", body: [:], timeout: 25)
+                    try await self.api.runSessionAction(sessionId: self.sessionId, action: "cancel", body: [:])
                 }
             } catch {
-                // Статус синхронизируется по WS turn.ended / agent
+                DiagLog.add("abort ошибка: \(error.localizedDescription)")
             }
         }
+    }
+
+    func runSessionAction(_ action: String, body: [String: Any] = [:]) async {
+        do {
+            try await api.runSessionAction(sessionId: sessionId, action: action, body: body)
+            noticeText = nil
+            if action == "continue" { isRunning = true }
+        } catch {
+            errorText = error.localizedDescription
+            DiagLog.add("действие \(action) ошибка: \(error.localizedDescription)")
+        }
+    }
+
+    func transcriptMarkdown() -> String {
+        var parts: [String] = ["# \(sessionTitle)", ""]
+        for it in items {
+            switch it.kind {
+            case .user:
+                parts.append("### Вы\n\n\(it.text)\n")
+            case .assistant:
+                parts.append("### Ассистент\n\n\(it.text)\n")
+            case .tool:
+                parts.append("<sub>Инструмент: \(it.toolName) — \(it.toolPreview)</sub>\n")
+            default:
+                break
+            }
+        }
+        return parts.joined(separator: "\n")
     }
 
     func respondApproval(_ item: InteractionVM, decision: String, sessionScope: Bool = false) async {

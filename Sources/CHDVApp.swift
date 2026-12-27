@@ -4,6 +4,7 @@ import SwiftUI
 struct CHDVApp: App {
     @StateObject private var app = AppState()
     @Environment(\.scenePhase) private var scenePhase
+    @State private var wentBackgroundAt: Date?
 
     var body: some Scene {
         WindowGroup {
@@ -15,7 +16,7 @@ struct CHDVApp: App {
                     LoginView()
                 case .ready:
                     ZStack {
-                        SessionsView(api: app.api)
+                        MainTabsView()
                         if app.locked {
                             LockView()
                                 .transition(.opacity)
@@ -25,17 +26,48 @@ struct CHDVApp: App {
                 }
             }
             .environmentObject(app)
-            .preferredColorScheme(.dark)
+            .environment(\.dynamicTypeSize, app.dynamicTypeSize)
+            .preferredColorScheme(app.colorScheme)
             .task {
                 if app.phase == .boot {
                     await app.start()
                 }
             }
             .onChange(of: scenePhase) { _, newPhase in
-                if newPhase == .background, app.faceIDEnabled, app.phase == .ready {
-                    app.locked = true
+                if newPhase == .background {
+                    wentBackgroundAt = Date()
+                    if app.faceIDEnabled, app.phase == .ready, app.lockDelaySeconds == 0 {
+                        app.locked = true
+                    }
+                } else if newPhase == .active {
+                    if let t = wentBackgroundAt {
+                        if app.faceIDEnabled, app.phase == .ready, Date().timeIntervalSince(t) >= Double(app.lockDelaySeconds) {
+                            app.locked = true
+                        }
+                    }
+                    wentBackgroundAt = nil
                 }
             }
         }
+    }
+}
+
+struct MainTabsView: View {
+    @EnvironmentObject var app: AppState
+    @State private var tab = 0
+
+    var body: some View {
+        TabView(selection: $tab) {
+            SessionsTabView(api: app.api, selectedTab: $tab)
+                .tabItem { Label("Сессии", systemImage: "bubble.left.and.bubble.right.fill") }
+                .tag(0)
+            ModelsTabView()
+                .tabItem { Label("Модели", systemImage: "sparkles") }
+                .tag(1)
+            SettingsTabView()
+                .tabItem { Label("Настройки", systemImage: "gearshape.fill") }
+                .tag(2)
+        }
+        .tint(Brand.accent)
     }
 }

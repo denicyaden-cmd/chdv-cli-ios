@@ -81,11 +81,7 @@ struct ChatItemRow: View {
                     .clipShape(RoundedRectangle(cornerRadius: 16))
             }
         case .assistant:
-            HStack(alignment: .top) {
-                MarkdownTextView(text: item.text)
-                Spacer(minLength: 8)
-            }
-            .padding(.vertical, 2)
+            AssistantAnswerRow(text: item.text)
         case .reasoning:
             VStack(alignment: .leading, spacing: 6) {
                 Button {

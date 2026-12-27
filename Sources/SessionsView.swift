@@ -2,7 +2,8 @@ import SwiftUI
 
 @MainActor
 final class SessionsStore: ObservableObject {
-    @Published var items: [SessionVM] = []
+    @Published var activeItems: [SessionVM] = []
+    @Published var archivedItems: [SessionVM] = []
     @Published var loading = false
     @Published var errorText: String?
 
@@ -13,35 +14,62 @@ final class SessionsStore: ObservableObject {
         loading = true
         defer { loading = false }
         do {
-            items = try await api.sessions()
+            async let a = api.sessions(archived: false)
+            async let b = api.sessions(archived: true)
+            let (act, arch) = try await (a, b)
+            activeItems = act
+            archivedItems = arch
             errorText = nil
         } catch {
-            errorText = error.localizedDescription
+            if activeItems.isEmpty { errorText = error.localizedDescription }
+            DiagLog.add("обновление сессий ошибка: \(error.localizedDescription)")
         }
     }
 
-    func createAndOpen(completion: @escaping (String) -> Void) {
-        Task { [weak self] in
-            guard let self else { return }
-            self.loading = true
-            defer { self.loading = false }
-            do {
-                let root = self.items.first?.workspaceRoot ?? "/home/den-nout"
-                let sid = try await self.api.createSession(workspaceRoot: root)
-                self.items = try await self.api.sessions()
-                completion(sid)
-            } catch {
-                self.errorText = error.localizedDescription
-            }
+    func create(in workspaceRoot: String) async -> String? {
+        loading = true
+        defer { loading = false }
+        do {
+            let sid = try await api.createSession(workspaceRoot: workspaceRoot)
+            activeItems = try await api.sessions(archived: false)
+            return sid
+        } catch {
+            errorText = error.localizedDescription
+            DiagLog.add("создание сессии ошибка: \(error.localizedDescription)")
+            return nil
         }
     }
 
     func archive(_ item: SessionVM) {
-        items.removeAll { $0.id == item.id }
+        activeItems.removeAll { $0.id == item.id }
         Task { [weak self] in
             guard let self else { return }
-            do { try await self.api.archiveSessions(ids: [item.id]) }
-            catch { await self.refresh() }
+            do {
+                try await self.api.archiveSessions(ids: [item.id])
+                await self.refresh()
+            } catch { await self.refresh() }
+        }
+    }
+
+    func restore(_ item: SessionVM) {
+        archivedItems.removeAll { $0.id == item.id }
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                try await self.api.archiveSessions(ids: [item.id], restore: true)
+                await self.refresh()
+            } catch { await self.refresh() }
+        }
+    }
+
+    func rename(_ item: SessionVM, to title: String) async -> Bool {
+        do {
+            try await api.renameSession(sessionId: item.id, title: title)
+            await refresh()
+            return true
+        } catch {
+            errorText = error.localizedDescription
+            return false
         }
     }
 }
@@ -59,16 +87,24 @@ struct SessionRowView: View {
         HStack(alignment: .top, spacing: 10) {
             Circle().fill(dotColor).frame(width: 8, height: 8).padding(.top, 6)
             VStack(alignment: .leading, spacing: 4) {
-                Text(item.displayTitle)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.primary)
-                    .lineLimit(2)
+                HStack(spacing: 6) {
+                    Text(item.displayTitle)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(2)
+                    if item.clientTag == "chdv-ios" {
+                        Image(systemName: "iphone").font(.caption2).foregroundStyle(Brand.cyan)
+                    }
+                }
                 if !item.lastPrompt.isEmpty {
                     Text(item.lastPrompt)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(2)
                 }
+                Text(item.projectShortName)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary.opacity(0.8))
             }
             Spacer(minLength: 6)
             VStack(alignment: .trailing, spacing: 4) {
@@ -79,6 +115,10 @@ struct SessionRowView: View {
                     Text("Ждёт ответа")
                         .font(.caption2.weight(.medium))
                         .foregroundStyle(.orange)
+                } else if item.activity == "running" {
+                    Text("Думает…")
+                        .font(.caption2)
+                        .foregroundStyle(Brand.cyan)
                 }
             }
         }
@@ -86,70 +126,127 @@ struct SessionRowView: View {
     }
 }
 
-struct SessionsView: View {
+struct SessionsTabView: View {
     @EnvironmentObject var app: AppState
     @StateObject private var store: SessionsStore
-    @State private var path = NavigationPath()
-    @State private var showSettings = false
+    @Binding var selectedTab: Int
 
-    init(api: APIClient) {
+    @State private var path = NavigationPath()
+    @State private var segment = 0
+    @State private var search = ""
+    @State private var groupByProject = false
+    @State private var renameTarget: SessionVM?
+    @State private var renameText = ""
+
+    init(api: APIClient, selectedTab: Binding<Int>) {
         _store = StateObject(wrappedValue: SessionsStore(api: api))
+        self._selectedTab = selectedTab
+    }
+
+    private var sourceItems: [SessionVM] {
+        segment == 0 ? store.activeItems : store.archivedItems
+    }
+
+    private var filtered: [SessionVM] {
+        let q = search.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !q.isEmpty else { return sourceItems }
+        return sourceItems.filter { $0.displayTitle.lowercased().contains(q) || $0.lastPrompt.lowercased().contains(q) || $0.workspaceRoot.lowercased().contains(q) }
+    }
+
+    private var projectGroups: [(String, [SessionVM])] {
+        var dict: [String: [SessionVM]] = [:]
+        for item in filtered { dict[item.workspaceRoot, default: []].append(item) }
+        let keys = dict.keys.sorted { a, b in
+            let la = (dict[a] ?? []).first?.updatedAt ?? ""
+            let lb = (dict[b] ?? []).first?.updatedAt ?? ""
+            return la > lb
+        }
+        return keys.map { ($0, dict[$0] ?? []) }
     }
 
     var body: some View {
         NavigationStack(path: $path) {
-            Group {
-                if store.items.isEmpty && !store.loading {
-                    VStack(spacing: 14) {
-                        Image("BrandLogo").resizable().scaledToFit().frame(width: 76, height: 76).clipShape(RoundedRectangle(cornerRadius: 18))
-                        Text(store.errorText ?? "Сессий пока нет")
-                            .font(.subheadline).foregroundStyle(.secondary)
-                            .multilineTextAlignment(.center)
-                        Button {
-                            store.createAndOpen { sid in path.append(sid) }
-                        } label: {
-                            Text("Создать сессию")
-                                .font(.subheadline.weight(.semibold))
-                                .padding(.horizontal, 20).padding(.vertical, 10)
-                                .background(Brand.mint).foregroundStyle(Brand.ink)
-                                .clipShape(Capsule())
-                        }
-                    }
-                    .padding(24)
-                } else {
-                    List {
-                        if let err = store.errorText, !err.isEmpty {
-                            Text(err).font(.caption).foregroundStyle(.red)
-                        }
-                        ForEach(store.items) { item in
-                            NavigationLink(value: item.id) {
-                                SessionRowView(item: item)
-                            }
-                            .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                                Button { store.archive(item) } label: {
-                                    Label("В архив", systemImage: "archivebox")
-                                }
-                                .tint(.indigo)
-                            }
-                        }
-                    }
-                    .listStyle(.plain)
-                    .refreshable { await store.refresh() }
+            VStack(spacing: 0) {
+                Picker("Режим списка", selection: $segment) {
+                    Text("Активные (\(store.activeItems.count))").tag(0)
+                    Text("Архив (\(store.archivedItems.count))").tag(1)
                 }
+                .pickerStyle(.segmented)
+                .padding(.horizontal, 12)
+                .padding(.top, 6)
+
+                if let err = store.errorText, !err.isEmpty, !store.activeItems.isEmpty {
+                    HStack {
+                        Text(err).font(.caption).foregroundStyle(.red).lineLimit(2)
+                        Spacer()
+                        Button("Повторить") { Task { await store.refresh() } }.font(.caption)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.top, 6)
+                }
+
+                Group {
+                    if groupByProject && !filtered.isEmpty {
+                        List {
+                            ForEach(projectGroups, id: \.0) { root, items in
+                                Section(header: Text(items.first?.projectShortName ?? root), footer: Text(root)) {
+                                    ForEach(items) { item in row(item) }
+                                }
+                            }
+                        }
+                        .listStyle(.plain)
+                    } else if filtered.isEmpty && !store.loading {
+                        emptyState
+                    } else {
+                        List {
+                            ForEach(filtered) { item in row(item) }
+                        }
+                        .listStyle(.plain)
+                    }
+                }
+                .refreshable { await store.refresh() }
             }
-            .navigationTitle("CHDV CLI")
+            .navigationTitle("Сессии")
+            .searchable(text: $search, prompt: "Поиск сессий")
             .navigationDestination(for: String.self) { sid in
-                let found = store.items.first(where: { $0.id == sid })
+                let all = store.activeItems + store.archivedItems
+                let found = all.first(where: { $0.id == sid })
                 ChatView(sessionId: sid, api: store.api, title: found?.displayTitle ?? "Сессия")
                     .environmentObject(app)
             }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button { showSettings = true } label: { Image(systemName: "gearshape") }
+                    Menu {
+                        Toggle("Группировать по проектам", isOn: $groupByProject)
+                        Button { Task { await store.refresh(); app.loadWorkspaces() } } label: {
+                            Label("Обновить список", systemImage: "arrow.clockwise")
+                        }
+                    } label: {
+                        Image(systemName: "line.3.horizontal.decrease.circle")
+                    }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        store.createAndOpen { sid in path.append(sid) }
+                    Menu {
+                        Button {
+                            let root = app.workspaceRoot.isEmpty ? "/home/den-nout" : app.workspaceRoot
+                            Task {
+                                if let sid = await store.create(in: root) { path.append(sid) }
+                            }
+                        } label: {
+                            Label("В папке по умолчанию (\(URL(fileURLWithPath: app.workspaceRoot).lastPathComponent))", systemImage: "plus.bubble.fill")
+                        }
+                        if !app.workspaces.isEmpty {
+                            Divider()
+                            ForEach(app.workspaces) { w in
+                                Button {
+                                    Task {
+                                        if let sid = await store.create(in: w.root) { path.append(sid) }
+                                    }
+                                } label: {
+                                    Label(w.name, systemImage: "folder")
+                                }
+                            }
+                        }
                     } label: {
                         if store.loading { ProgressView().scaleEffect(0.8) }
                         else { Image(systemName: "plus.bubble.fill") }
@@ -157,80 +254,97 @@ struct SessionsView: View {
                     .disabled(store.loading)
                 }
             }
-            .sheet(isPresented: $showSettings) {
-                SettingsSheet()
-                    .environmentObject(app)
+            .alert("Переименовать сессию", isPresented: Binding(
+                get: { renameTarget != nil },
+                set: { if !$0 { renameTarget = nil } }
+            )) {
+                TextField("Новое название", text: $renameText)
+                Button("Сохранить") {
+                    if let target = renameTarget {
+                        let t = renameText
+                        Task { _ = await store.rename(target, to: t) }
+                    }
+                    renameTarget = nil
+                }
+                Button("Отмена", role: .cancel) { renameTarget = nil }
+            } message: {
+                Text("Введите новое название чата")
             }
             .task {
-                if store.items.isEmpty { await store.refresh() }
+                await store.refresh()
+                app.loadWorkspaces()
+                app.loadModels()
+                while !Task.isCancelled {
+                    try? await Task.sleep(nanoseconds: 15_000_000_000)
+                    if Task.isCancelled { break }
+                    if selectedTab == 0 { await store.refresh() }
+                }
             }
             .onAppear {
                 Task { await store.refresh() }
             }
         }
     }
-}
 
-struct SettingsSheet: View {
-    @EnvironmentObject var app: AppState
-    @Environment(\.dismiss) private var dismiss
-    @State private var serverURL = ""
-    @State private var savedHint = false
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section(header: Text("Подключение к ноутбуку"), footer: Text("По умолчанию используется https://cli.cherfam.ru — работает и из дома, и через мобильный интернет. Ноутбук должен быть включён.")) {
-                    TextField("https://cli.cherfam.ru", text: $serverURL)
-                        .textInputAutocapitalization(.never)
-                        .keyboardType(.URL)
-                        .autocorrectionDisabled()
-                    if savedHint {
-                        Text("Адрес сохранён. Для применения войдите заново.").font(.caption).foregroundStyle(Brand.accent)
+    private var emptyState: some View {
+        VStack(spacing: 14) {
+            Spacer()
+            Image("BrandLogo").resizable().scaledToFit().frame(width: 70, height: 70).clipShape(RoundedRectangle(cornerRadius: 18))
+            Text(segment == 0 ? (store.loading ? "Загрузка…" : "Активных сессий нет") : "В архиве пусто")
+                .font(.subheadline).foregroundStyle(.secondary)
+            if segment == 0 {
+                Button("Создать сессию") {
+                    Task {
+                        let root = app.workspaceRoot.isEmpty ? "/home/den-nout" : app.workspaceRoot
+                        if let sid = await store.create(in: root) { path.append(sid) }
                     }
                 }
-
-                Section("Безопасность") {
-                    Toggle("Запрашивать Face ID при запуске", isOn: $app.faceIDEnabled)
-                    Text("Пароль и cookie хранятся в защищённой связке ключей iOS (Keychain).")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-
-                Section("Модели") {
-                    Button("Обновить список моделей (\(app.models.count))") { app.loadModels() }
-                }
-
-                Section {
-                    Button("Выйти и сменить аккаунт", role: .destructive) {
-                        let url = serverURL.trimmingCharacters(in: .whitespacesAndNewlines)
-                        if !url.isEmpty { app.api.baseURLString = url }
-                        dismiss()
-                        app.signOut()
-                    }
-                }
-
-                Section {
-                    Text("Разработчик: ChDV  •  © ChDV")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .center)
-                }
+                .font(.subheadline.weight(.semibold))
+                .padding(.horizontal, 20).padding(.vertical, 10)
+                .background(Brand.mint).foregroundStyle(Brand.ink).clipShape(Capsule())
             }
-            .navigationTitle("Настройки")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Готово") {
-                        let url = serverURL.trimmingCharacters(in: .whitespacesAndNewlines)
-                        if !url.isEmpty {
-                            app.api.baseURLString = url
-                            savedHint = true
-                        }
-                        dismiss()
-                    }
+            Spacer()
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    @ViewBuilder
+    private func row(_ item: SessionVM) -> some View {
+        NavigationLink(value: item.id) {
+            SessionRowView(item: item)
+        }
+        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+            if segment == 0 {
+                Button { store.archive(item) } label: {
+                    Label("В архив", systemImage: "archivebox")
                 }
+                .tint(.indigo)
+            } else {
+                Button { store.restore(item) } label: {
+                    Label("Вернуть", systemImage: "arrow.uturn.backward")
+                }
+                .tint(Brand.accent)
             }
-            .onAppear { serverURL = app.api.baseURLString }
+        }
+        .swipeActions(edge: .leading, allowsFullSwipe: false) {
+            Button {
+                renameTarget = item
+                renameText = item.title.isEmpty ? item.displayTitle : item.title
+            } label: {
+                Label("Переименовать", systemImage: "pencil")
+            }
+            .tint(Brand.cyan)
+        }
+        .contextMenu {
+            Button {
+                renameTarget = item
+                renameText = item.title.isEmpty ? item.displayTitle : item.title
+            } label: { Label("Переименовать", systemImage: "pencil") }
+            if segment == 0 {
+                Button { store.archive(item) } label: { Label("В архив", systemImage: "archivebox") }
+            } else {
+                Button { store.restore(item) } label: { Label("Вернуть из архива", systemImage: "arrow.uturn.backward") }
+            }
         }
     }
 }

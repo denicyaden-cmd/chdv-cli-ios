@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import Combine
 
 @MainActor
@@ -10,34 +11,72 @@ final class AppState: ObservableObject {
     @Published var busy = false
     @Published var loginError: String?
     @Published var loginUser: String
-    @Published var faceIDEnabled: Bool {
-        didSet { UserDefaults.standard.set(faceIDEnabled, forKey: "chdv.faceid") }
-    }
+
+    @Published var faceIDEnabled: Bool { didSet { defaults.set(faceIDEnabled, forKey: "chdv.faceid") } }
+    @Published var lockDelaySeconds: Int { didSet { defaults.set(lockDelaySeconds, forKey: "chdv.lockDelay") } }
+    @Published var themeMode: String { didSet { defaults.set(themeMode, forKey: "chdv.theme") } }
+    @Published var fontSizeChoice: String { didSet { defaults.set(fontSizeChoice, forKey: "chdv.fontSize") } }
+    @Published var localNotifyEnabled: Bool { didSet { defaults.set(localNotifyEnabled, forKey: "chdv.localNotify"); LocalNotifier.enabled = localNotifyEnabled; if localNotifyEnabled { LocalNotifier.requestAuthIfNeeded() } } }
+    @Published var maxNotifyEnabled: Bool { didSet { defaults.set(maxNotifyEnabled, forKey: "chdv.maxNotify"); applyMaxNotifyFlag() } }
+    @Published var workspaceRoot: String { didSet { defaults.set(workspaceRoot, forKey: "chdv.workspaceRoot") } }
+    @Published var permissionMode: String { didSet { defaults.set(permissionMode, forKey: "chdv.permMode") } }
+    @Published var planMode: Bool { didSet { defaults.set(planMode, forKey: "chdv.planMode") } }
+    @Published var thinkingLevel: String { didSet { defaults.set(thinkingLevel, forKey: "chdv.thinking") } }
+    @Published var selectedModel: String { didSet { defaults.set(selectedModel, forKey: "chdv.model") } }
+
     @Published var models: [ModelOption] = []
+    @Published var workspaces: [WorkspaceOption] = []
+    @Published var checkingConnection = false
+    @Published var connectionReport = ""
+    @Published var connectionOK = false
 
     let api = APIClient()
+    private let defaults = UserDefaults.standard
 
-    var selectedModel: String {
-        get { UserDefaults.standard.string(forKey: "chdv.model") ?? "" }
-        set {
-            UserDefaults.standard.set(newValue, forKey: "chdv.model")
-            objectWillChange.send()
+    var colorScheme: ColorScheme? {
+        switch themeMode {
+        case "light": return .light
+        case "system": return nil
+        default: return .dark
+        }
+    }
+
+    var dynamicTypeSize: DynamicTypeSize {
+        switch fontSizeChoice {
+        case "small": return .small
+        case "large": return .large
+        default: return .medium
         }
     }
 
     init() {
         loginUser = KeychainStore.read(account: "gate_user") ?? "admin"
-        faceIDEnabled = UserDefaults.standard.object(forKey: "chdv.faceid") as? Bool ?? true
+        faceIDEnabled = defaults.object(forKey: "chdv.faceid") as? Bool ?? true
+        lockDelaySeconds = defaults.object(forKey: "chdv.lockDelay") as? Int ?? 0
+        themeMode = defaults.string(forKey: "chdv.theme") ?? "dark"
+        fontSizeChoice = defaults.string(forKey: "chdv.fontSize") ?? "medium"
+        localNotifyEnabled = defaults.object(forKey: "chdv.localNotify") as? Bool ?? true
+        LocalNotifier.enabled = localNotifyEnabled
+        maxNotifyEnabled = defaults.object(forKey: "chdv.maxNotify") as? Bool ?? true
+        workspaceRoot = defaults.string(forKey: "chdv.workspaceRoot") ?? "/home/den-nout"
+        permissionMode = defaults.string(forKey: "chdv.permMode") ?? ""
+        planMode = defaults.bool(forKey: "chdv.planMode")
+        thinkingLevel = defaults.string(forKey: "chdv.thinking") ?? ""
+        selectedModel = defaults.string(forKey: "chdv.model") ?? ""
+        DiagLog.add("запуск приложения v\(DiagLog.appVersion)")
     }
 
     func start() async {
         if (try? await api.meta()) != nil {
+            DiagLog.add("старт: cookie-сессия активна")
             phase = .ready
             loadModels()
+            loadWorkspaces()
             if faceIDEnabled && KeychainStore.read(account: "gate_pass") != nil {
                 locked = true
             }
         } else {
+            DiagLog.add("старт: нужен вход по паролю")
             phase = .login
         }
     }
@@ -77,10 +116,14 @@ final class AppState: ObservableObject {
             KeychainStore.save(user.trimmingCharacters(in: .whitespaces), account: "gate_user")
             KeychainStore.save(password, account: "gate_pass")
             loginUser = user.trimmingCharacters(in: .whitespaces)
+            DiagLog.add("вход выполнен успешно")
             phase = .ready
             locked = false
             loadModels()
+            loadWorkspaces()
+            if localNotifyEnabled { LocalNotifier.requestAuthIfNeeded() }
         } catch {
+            DiagLog.add("вход не удался: \(friendly(error))")
             loginError = friendly(error)
         }
     }
@@ -104,6 +147,7 @@ final class AppState: ObservableObject {
     }
 
     func signOut() {
+        DiagLog.add("выход из аккаунта")
         api.clearAuth()
         KeychainStore.delete(account: "gate_user")
         KeychainStore.delete(account: "gate_pass")
@@ -115,15 +159,62 @@ final class AppState: ObservableObject {
     func loadModels() {
         Task { [weak self] in
             guard let self else { return }
-            if let list = try? await self.api.models() {
-                self.models = list
+            if let list = try? await self.api.models() { self.models = list }
+        }
+    }
+
+    func loadWorkspaces() {
+        Task { [weak self] in
+            guard let self else { return }
+            if let list = try? await self.api.workspaces() {
+                self.workspaces = list
+                if let first = list.first, !self.defaults.bool(forKey: "chdv.workspacePicked") {
+                    self.workspaceRoot = self.workspaceRoot.isEmpty ? first.root : self.workspaceRoot
+                }
+            }
+        }
+    }
+
+    func markWorkspacePicked() {
+        defaults.set(true, forKey: "chdv.workspacePicked")
+    }
+
+    func checkConnection() async {
+        checkingConnection = true
+        defer { checkingConnection = false }
+        let t0 = Date()
+        do {
+            let m = try await api.meta()
+            let ms = Int(Date().timeIntervalSince(t0) * 1000)
+            let ver = m.s("server_version", default: "?")
+            connectionOK = true
+            connectionReport = "Сервер доступен • версия \(ver) • \(ms) мс"
+            DiagLog.add("проверка связи OK: v\(ver), \(ms) мс")
+            loadModels()
+            loadWorkspaces()
+        } catch {
+            connectionOK = false
+            connectionReport = friendly(error)
+            DiagLog.add("проверка связи FAIL: \(connectionReport)")
+        }
+    }
+
+    private func applyMaxNotifyFlag() {
+        Task { [weak self] in
+            guard let self else { return }
+            if let list = try? await self.api.sessions() {
+                for s in list where s.clientTag == "chdv-ios" {
+                    await self.api.tagSessionIOS(sessionId: s.id, maxNotify: self.maxNotifyEnabled)
+                }
             }
         }
     }
 
     func friendly(_ error: Error) -> String {
-        if error is AuthRequiredError { return "Нужно войти заново" }
+        if error is AuthRequiredError { return "Нужно войти заново (истекла сессия входа)" }
         if let ce = error as? ClientError { return ce.message }
-        return "Не удалось связаться с ноутбуком. Проверьте, что ноутбук включён, и адрес сервера."
+        let s = String(describing: error)
+        if s.contains("timed out") { return "Таймаут соединения — ноутбук выключен или недоступен по сети" }
+        return "Нет связи с ноутбуком. Проверьте, что ноутбук включён и служба chdv-web запущена."
     }
 }
