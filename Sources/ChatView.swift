@@ -9,6 +9,11 @@ struct UploadJob: Identifiable {
     var progress: Double
 }
 
+struct BottomSentinelYKey: PreferenceKey {
+    static var defaultValue: CGFloat = 10_000
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
+}
+
 struct URLShareBox: Identifiable {
     let id = UUID()
     let urls: [URL]
@@ -24,6 +29,11 @@ struct ChatView: View {
     @FocusState private var inputFocused: Bool
     @AppStorage("chdv.fontScale") private var fontScale: Double = 1.0
     @State private var showPhotoLibrary = false
+    @AppStorage("chdv.sendWhileRunning") private var sendWhileRunning = "steer"
+    @AppStorage("chdv.toolSummary") private var toolSummary = true
+    @State private var userDragging = false
+    @State private var nearBottom = true
+    @State private var scrollViewportH: CGFloat = 700
     @State private var draftBeforeDictation = ""
     @State private var showModels = false
     @State private var showSettings = false
@@ -124,18 +134,33 @@ struct ChatView: View {
                             }
                         }
                         Color.clear.frame(height: 4).id("bottom")
+                            .background(GeometryReader { geo in
+                                Color.clear.preference(key: BottomSentinelYKey.self, value: geo.frame(in: .named("chatScroll")).minY)
+                            })
                     }
                     .padding(.horizontal, 18).padding(.vertical, 12)
                 }
+                .coordinateSpace(name: "chatScroll")
+                .background(GeometryReader { g in Color.clear.onAppear { scrollViewportH = g.size.height }.onChange(of: g.size.height) { _, h in scrollViewportH = h } })
+                .onPreferenceChange(BottomSentinelYKey.self) { y in
+                    let at = y <= scrollViewportH + 180
+                    if at != nearBottom { nearBottom = at }
+                }
+                .simultaneousGesture(DragGesture(minimumDistance: 5).onChanged { _ in userDragging = true }.onEnded { _ in
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { userDragging = false }
+                })
                 .scrollDismissesKeyboard(.interactively)
                 .onChange(of: vm.items.count) { _, _ in
-                    withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("bottom", anchor: .bottom) }
+                    if nearBottom && !userDragging {
+                        withAnimation(.easeOut(duration: 0.32)) { proxy.scrollTo("bottom", anchor: .bottom) }
+                    }
                 }
                 .onChange(of: lastLen) { _, _ in
-                    guard vm.isRunning, Date().timeIntervalSince(lastAutoScroll) > 0.35 else { return }
+                    guard vm.isRunning, nearBottom, !userDragging, Date().timeIntervalSince(lastAutoScroll) > 0.6 else { return }
                     lastAutoScroll = Date()
-                    proxy.scrollTo("bottom", anchor: .bottom)
+                    withAnimation(.easeInOut(duration: 0.28)) { proxy.scrollTo("bottom", anchor: .bottom) }
                 }
+                .onChange(of: toolSummary) { _, _ in vm.recomputeNow() }
             }
 
             if !vm.pending.isEmpty {
@@ -273,7 +298,7 @@ struct ChatView: View {
         dialogs1
             .sheet(isPresented: $showModels) { ModelPickerSheet().environmentObject(app) }
             .sheet(isPresented: $showSettings) {
-                NavigationStack { SettingsPageView(showsClose: true).environmentObject(app) }
+                WebSettingsHubView(showsClose: true).environmentObject(app)
             }
             .sheet(isPresented: $showFileBrowser) {
                 NavigationStack {
@@ -561,16 +586,27 @@ struct ChatView: View {
                     .buttonStyle(.plain)
 
                     if vm.isRunning {
-                        Button { submit(steer: true) } label: {
-                            Image(systemName: "bolt.circle.fill").font(.system(size: 24)).foregroundStyle(canSend ? Brand.mint : Color.secondary)
+                        if sendWhileRunning == "steer" {
+                            Button { submit(steer: false) } label: {
+                                Image(systemName: "tray.and.arrow.up.fill").font(.system(size: 19)).foregroundStyle(canSend ? Brand.cyan : Color.secondary)
+                            }
+                            .buttonStyle(.plain).disabled(!canSend)
+                        } else {
+                            Button { submit(steer: true) } label: {
+                                Image(systemName: "bolt.circle.fill").font(.system(size: 22)).foregroundStyle(canSend ? Brand.mint : Color.secondary)
+                            }
+                            .buttonStyle(.plain).disabled(!canSend)
                         }
-                        .buttonStyle(.plain).disabled(!canSend)
-                        Button { submit(steer: false) } label: {
-                            Image(systemName: "tray.and.arrow.up.fill").font(.system(size: 20)).foregroundStyle(canSend ? Brand.cyan : Color.secondary)
+                        Button { submit(steer: sendWhileRunning == "steer") } label: {
+                            ZStack {
+                                Circle().fill(canSend ? Color.white : Color.secondary.opacity(0.25)).frame(width: 36, height: 36)
+                                Image(systemName: sendWhileRunning == "steer" ? "bolt.fill" : "arrow.up")
+                                    .font(.system(size: 15, weight: .semibold)).foregroundStyle(canSend ? Color.black : Color.secondary)
+                            }
                         }
                         .buttonStyle(.plain).disabled(!canSend)
                         Button { vm.abort() } label: {
-                            Image(systemName: "stop.circle.fill").font(.system(size: 32)).foregroundStyle(Color.red.opacity(0.9))
+                            Image(systemName: "stop.circle.fill").font(.system(size: 28)).foregroundStyle(Color.red.opacity(0.9))
                         }
                         .buttonStyle(.plain)
                     } else {

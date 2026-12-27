@@ -9,8 +9,13 @@ enum MarkdownBlock {
     case paragraph(String)
 }
 
+private final class MarkdownBlocksBox { let blocks: [MarkdownBlock]; init(_ b: [MarkdownBlock]) { self.blocks = b } }
+
 enum RichMarkdownParser {
+    private static let parseCache = NSCache<NSString, MarkdownBlocksBox>()
+    private static let codeCache = NSCache<NSString, NSAttributedString>()
     static func parse(_ text: String) -> [MarkdownBlock] {
+        if let c = parseCache.object(forKey: text as NSString)?.blocks { return c }
         let lines = text.components(separatedBy: "\n")
         var blocks: [MarkdownBlock] = []
         var i = 0
@@ -73,6 +78,7 @@ enum RichMarkdownParser {
             i += 1
         }
         flushParagraph()
+        parseCache.setObject(MarkdownBlocksBox(blocks), forKey: text as NSString)
         return blocks
     }
 
@@ -127,10 +133,16 @@ enum RichMarkdownParser {
         "lambda","yield","export","package","interface","type","protocol","where","when","then","fi","done","esac"
     ]
 
-    static func highlighted(_ code: String, language: String, fontSize: CGFloat = 13) -> AttributedString {
+    static func highlighted(_ code: String, language: String, fontSize: CGFloat = 13, fontChoice: String = "mono") -> AttributedString {
+        let key = "\(fontSize)|\(fontChoice)|\(code)" as NSString
+        if let cached = codeCache.object(forKey: key) { return AttributedString(cached) }
+        let baseFont: UIFont
+        if fontChoice == "menlo" { baseFont = UIFont(name: "Menlo", size: fontSize) ?? UIFont.monospacedSystemFont(ofSize: fontSize, weight: .regular) }
+        else if fontChoice == "courier" { baseFont = UIFont(name: "Courier", size: fontSize) ?? UIFont.monospacedSystemFont(ofSize: fontSize, weight: .regular) }
+        else { baseFont = UIFont.monospacedSystemFont(ofSize: fontSize, weight: .regular) }
         let base = NSMutableAttributedString(string: code, attributes: [
             .foregroundColor: UIColor(red: 0.86, green: 0.92, blue: 1.0, alpha: 1.0),
-            .font: UIFont.monospacedSystemFont(ofSize: fontSize, weight: .regular)
+            .font: baseFont
         ])
         guard code.count <= 12000 else { return AttributedString(base) }
         let full = NSRange(location: 0, length: base.length)
@@ -155,12 +167,14 @@ enum RichMarkdownParser {
                 }
             }
         }
+        codeCache.setObject(base.copy() as NSAttributedString, forKey: key)
         return AttributedString(base)
     }
 }
 
 struct CodeBlockView: View {
     @AppStorage("chdv.fontScale") private var fontScale: Double = 1.0
+    @AppStorage("chdv.codeFont") private var codeFont = "mono"
     let code: String
     var language: String = ""
     @State private var copied = false
@@ -189,7 +203,7 @@ struct CodeBlockView: View {
             .padding(.horizontal, 10).padding(.top, 7).padding(.bottom, 2)
 
             ScrollView(.horizontal, showsIndicators: false) {
-                Text(RichMarkdownParser.highlighted(code, language: language, fontSize: 12.5 * fontScale))
+                Text(RichMarkdownParser.highlighted(code, language: language, fontSize: 12.5 * fontScale, fontChoice: codeFont))
                     .textSelection(.enabled)
                     .padding(.horizontal, 10)
                     .padding(.bottom, 10)
@@ -240,6 +254,16 @@ struct MarkdownTableView: View {
 
 struct MarkdownTextView: View {
     @AppStorage("chdv.fontScale") private var fontScale: Double = 1.0
+    @AppStorage("chdv.transcriptFont") private var transcriptFont = "default"
+
+    private var paraDesign: Font.Design {
+        switch transcriptFont {
+        case "serif": return .serif
+        case "rounded": return .rounded
+        case "mono": return .monospaced
+        default: return .default
+        }
+    }
     let text: String
 
     var body: some View {
@@ -271,7 +295,7 @@ struct MarkdownTextView: View {
                     }
                 case .paragraph(let t):
                     Text(RichMarkdownParser.inlineAttributed(t))
-                        .font(.system(size: 16 * fontScale))
+                        .font(.system(size: 16 * fontScale, weight: .regular, design: paraDesign))
                         .foregroundStyle(.primary)
                         .lineSpacing(5.5)
                         .textSelection(.enabled)

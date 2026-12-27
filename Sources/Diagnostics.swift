@@ -71,7 +71,7 @@ enum LocalNotifier {
             let content = UNMutableNotificationContent()
             content.title = title
             content.body = String(body.prefix(180))
-            content.sound = .default
+            content.sound = ((UserDefaults.standard.object(forKey: "chdv.notifySound") as? Bool) ?? true) ? .default : nil
             let req = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: UNTimeIntervalNotificationTrigger(timeInterval: 1, repeats: false))
             center.add(req, withCompletionHandler: nil)
         }

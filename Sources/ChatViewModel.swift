@@ -143,6 +143,9 @@ final class ChatViewModel: NSObject, ObservableObject, URLSessionWebSocketDelega
     @Published var promptExtras: PromptExtras = PromptExtras()
     @Published var workspaceRoot: String = ""
     private var lastCacheSave = Date.distantPast
+    private var recomputeScheduled = false
+    private var lastRecompute = Date.distantPast
+    private var didAutoTitle = false
 
     var sessionTitle = "Сессия"
     var onLocalNotify: ((String, String) -> Void)?
@@ -406,6 +409,7 @@ final class ChatViewModel: NSObject, ObservableObject, URLSessionWebSocketDelega
                     onLocalNotify?("Ответ готов", sessionTitle)
                     activeTurnSinceBoot = false
                 }
+                maybeAutoTitle()
             }
             scheduleRecompute()
         case "item.started", "item.ended":
@@ -529,7 +533,11 @@ final class ChatViewModel: NSObject, ObservableObject, URLSessionWebSocketDelega
         var i = 0
         while i < list.count {
             let first = list[i]
-            if first.kind == .tool || first.kind == .reasoning {
+            let summaryOn = UserDefaults.standard.object(forKey: "chdv.toolSummary") as? Bool ?? true
+            if !summaryOn && (first.kind == .tool || first.kind == .reasoning) {
+                result.append(ChatListEntry(id: "g-" + first.id, single: nil, group: [first]))
+                i += 1
+            } else if first.kind == .tool || first.kind == .reasoning {
                 var run: [ChatItem] = []
                 let tid = first.turnId
                 while i < list.count, (list[i].kind == .tool || list[i].kind == .reasoning), list[i].turnId == tid {
@@ -548,6 +556,8 @@ final class ChatViewModel: NSObject, ObservableObject, URLSessionWebSocketDelega
     }
 
     private func recomputeNow() {
+        recomputeScheduled = false
+        lastRecompute = Date()
         var out: [ChatItem] = []
         for tid in turnOrder {
             for iid in turnItems[tid] ?? [] {
@@ -565,11 +575,14 @@ final class ChatViewModel: NSObject, ObservableObject, URLSessionWebSocketDelega
     }
 
     private func scheduleRecompute() {
-        recomputeTask?.cancel()
+        guard !recomputeScheduled else { return }
+        recomputeScheduled = true
+        let elapsed = Date().timeIntervalSince(lastRecompute)
+        let delay = max(0.04, 0.12 - elapsed)
         recomputeTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 45_000_000)
-            guard !Task.isCancelled else { return }
-            self?.recomputeNow()
+            try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            guard let self, !Task.isCancelled else { return }
+            self.recomputeNow()
         }
     }
 
@@ -606,6 +619,16 @@ final class ChatViewModel: NSObject, ObservableObject, URLSessionWebSocketDelega
             let d = try await api.request(path: "/sessions/\(sessionId)/interactions", timeout: 20)
             pending = d.arr("items").map { InteractionVM(raw: $0) }.filter { !$0.id.isEmpty }
         } catch {}
+    }
+
+    private func maybeAutoTitle() {
+        let enabled = UserDefaults.standard.object(forKey: "chdv.autoTitle") as? Bool ?? true
+        guard enabled, !didAutoTitle else { return }
+        didAutoTitle = true
+        Task { [weak self] in
+            guard let self else { return }
+            _ = try? await self.api.request(path: "/sessions/\(self.sessionId)/title/generate", method: "POST", body: [:], timeout: 60)
+        }
     }
 
     func loadOlder() async {

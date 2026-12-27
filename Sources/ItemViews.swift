@@ -102,13 +102,16 @@ struct ToolGroupView: View {
     let sessionId: String
     let api: APIClient
     @AppStorage("chdv.fontScale") private var fontScale: Double = 1.0
-    @State private var open = false
+    @AppStorage("chdv.autoFold") private var autoFold = true
+    @State private var manualOpen: Bool? = nil
     @State private var expanded: Set<String> = []
 
     private var tools: [ChatItem] { entry.group.filter { $0.kind == .tool } }
     private var reasoningCount: Int { entry.group.count - tools.count }
     private var hasRunning: Bool { entry.group.contains(where: { $0.isRunning }) }
     private var allMedia: [MediaRef] { entry.group.flatMap { $0.mediaRefs } }
+
+    private var isOpen: Bool { manualOpen ?? (!autoFold && !hasRunning) }
 
     private var headerText: String {
         var parts: [String] = []
@@ -127,7 +130,7 @@ struct ToolGroupView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             Button {
-                withAnimation(.easeInOut(duration: 0.15)) { open.toggle() }
+                withAnimation(.easeInOut(duration: 0.2)) { manualOpen = !isOpen }
             } label: {
                 HStack(spacing: 8) {
                     if hasRunning {
@@ -138,7 +141,7 @@ struct ToolGroupView: View {
                         .foregroundStyle(Color.secondary)
                         .lineLimit(1)
                     Spacer()
-                    Image(systemName: open ? "chevron.down" : "chevron.right")
+                    Image(systemName: isOpen ? "chevron.down" : "chevron.right")
                         .font(.system(size: 10, weight: .medium))
                         .foregroundStyle(Color.secondary)
                 }
@@ -146,7 +149,7 @@ struct ToolGroupView: View {
             }
             .buttonStyle(.plain)
 
-            if open {
+            if isOpen {
                 VStack(alignment: .leading, spacing: 3) {
                     ForEach(entry.group) { item in
                         compactRow(item)

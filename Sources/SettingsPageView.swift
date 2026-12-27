@@ -5,10 +5,8 @@ struct SettingsTabView: View {
     @EnvironmentObject var app: AppState
 
     var body: some View {
-        NavigationStack {
-            SettingsPageView()
-                .environmentObject(app)
-        }
+        WebSettingsHubView()
+            .environmentObject(app)
     }
 }
 
