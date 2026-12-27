@@ -128,6 +128,7 @@ final class AppState: ObservableObject {
             DiagLog.add("миграция сервера приложения на https://ai.cherfam.ru")
         }
         BackgroundRefresh.register()
+        CrashLogger.install()
         DiagLog.add("запуск приложения v\(DiagLog.appVersion)")
     }
 
@@ -246,6 +247,17 @@ final class AppState: ObservableObject {
                 self.workspaces = list
                 if let first = list.first, !self.defaults.bool(forKey: "chdv.workspacePicked") {
                     self.workspaceRoot = self.workspaceRoot.isEmpty ? first.root : self.workspaceRoot
+                }
+            }
+        }
+    }
+
+    func syncNotifyFlags() {
+        Task { [weak self] in
+            guard let self else { return }
+            if let list = try? await self.api.sessions() {
+                for s in list where s.clientTag == "chdv-ios" {
+                    await self.api.tagSessionIOS(sessionId: s.id, maxNotify: self.maxNotifyEnabled)
                 }
             }
         }

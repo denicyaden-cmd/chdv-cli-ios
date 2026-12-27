@@ -51,6 +51,14 @@ struct ChatView: View {
     @State private var showChanges = false
     @State private var showTasksAgents = false
     @State private var showBashSheet = false
+    @State private var mentionItems: [(path: String, name: String, isDir: Bool)] = []
+    @State private var mentionQuery: String? = nil
+    @State private var mentionTask: Task<Void, Never>? = nil
+    @State private var showChatSearch = false
+    @State private var chatSearchQuery = ""
+    @State private var chatMatches: [String] = []
+    @State private var chatMatchIdx = 0
+    @State private var currentMatchId: String? = nil
     @State private var showGoalTools = false
     @State private var shareBox: URLShareBox?
 
@@ -100,6 +108,7 @@ struct ChatView: View {
             }
 
             statusStrip
+            if showChatSearch { chatSearchBar }
 
             ScrollViewReader { proxy in
                 ScrollView {
@@ -130,9 +139,13 @@ struct ChatView: View {
                             if let single = entry.single {
                                 ChatItemRow(item: single, sessionId: vm.sessionId, api: app.api, workspaceRoot: vm.workspaceRoot, onUserAction: handleUserAction)
                                     .id(entry.id)
+                                    .background(currentMatchId == entry.id ? Color.yellow.opacity(0.22) : (chatMatches.contains(entry.id) ? Color.yellow.opacity(0.08) : Color.clear))
+                                    .clipShape(RoundedRectangle(cornerRadius: 8))
                             } else {
                                 ToolGroupView(entry: entry, sessionId: vm.sessionId, api: app.api)
                                     .id(entry.id)
+                                    .background(currentMatchId == entry.id ? Color.yellow.opacity(0.22) : (chatMatches.contains(entry.id) ? Color.yellow.opacity(0.08) : Color.clear))
+                                    .clipShape(RoundedRectangle(cornerRadius: 8))
                             }
                         }
                         Color.clear.frame(height: 4).id("bottom")
@@ -163,6 +176,13 @@ struct ChatView: View {
                     withAnimation(.easeInOut(duration: 0.28)) { proxy.scrollTo("bottom", anchor: .bottom) }
                 }
                 .onChange(of: toolSummary) { _, _ in vm.recomputeNow() }
+                .onChange(of: chatSearchQuery) { _, _ in updateChatMatches() }
+                .onChange(of: chatMatchIdx) { _, idx in
+                    if chatMatches.indices.contains(idx) {
+                        currentMatchId = chatMatches[idx]
+                        withAnimation(.easeInOut(duration: 0.25)) { proxy.scrollTo(currentMatchId, anchor: .center) }
+                    }
+                }
             }
 
             if !vm.pending.isEmpty {
@@ -202,6 +222,8 @@ struct ChatView: View {
 
     private var chatMenu: some View {
         Menu {
+            Button { withAnimation { showChatSearch = true } } label: { Label(tr("Поиск в чате", "Find in chat"), systemImage: "magnifyingglass") }
+            Divider()
             Button { showModels = true } label: { Label("Выбрать модель", systemImage: "sparkles") }
             Button { showFileBrowser = true } label: { Label("Файлы проекта", systemImage: "folder") }
             Button { showChanges = true } label: { Label("Изменения файлов (diff)", systemImage: "plus.forwardslash.minus") }
@@ -468,6 +490,95 @@ struct ChatView: View {
         return (0, 0)
     }
 
+    @ViewBuilder
+    private var mentionSuggestionBar: some View {
+        if !mentionItems.isEmpty, mentionQuery != nil {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(mentionItems.prefix(8).enumerated()), id: \.offset) { _, item in
+                    Button { pickMention(item.path) } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: item.isDir ? "folder.fill" : "doc.text").font(.caption2).foregroundStyle(Brand.accent).frame(width: 16)
+                            Text(item.name).font(.caption.weight(.medium)).foregroundStyle(.primary).lineLimit(1)
+                            Text(item.path).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                            Spacer(minLength: 4)
+                        }
+                        .padding(.horizontal, 10).padding(.vertical, 6)
+                    }.buttonStyle(.plain)
+                }
+            }
+            .background(Color(UIColor.secondarySystemBackground))
+            .clipShape(RoundedRectangle(cornerRadius: 12))
+            .padding(.horizontal, 8)
+        }
+    }
+
+    private func updateMentionQuery() {
+        let s = draft
+        var activeQ: String? = nil
+        if let atIdx = s.lastIndex(of: "@") {
+            let beforeOK = atIdx == s.startIndex || s[s.index(before: atIdx)].isWhitespace
+            let tail = String(s[s.index(after: atIdx)...])
+            if beforeOK && !tail.contains(where: { $0.isWhitespace }) { activeQ = tail }
+        }
+        mentionQuery = activeQ
+        mentionTask?.cancel()
+        guard let q = activeQ else { mentionItems = []; return }
+        mentionTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 200_000_000)
+            if Task.isCancelled { return }
+            if let found = try? await app.api.fsSuggestFiles(sessionId: vm.sessionId, query: q) {
+                if !Task.isCancelled && mentionQuery == q { mentionItems = found }
+            }
+        }
+    }
+
+    private func pickMention(_ path: String) {
+        mentionTask?.cancel()
+        if let atIdx = draft.lastIndex(of: "@") {
+            draft = String(draft[..<atIdx]) + "@" + path + " "
+        }
+        mentionItems = []
+        mentionQuery = nil
+    }
+
+    private var chatSearchBar: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass").font(.caption).foregroundStyle(.secondary)
+            TextField(tr("Найти в чате…", "Find in chat…"), text: $chatSearchQuery)
+                .font(.caption).autocorrectionDisabled()
+            Text(chatMatches.isEmpty ? "0/0" : "\(chatMatchIdx + 1)/\(chatMatches.count)")
+                .font(.caption2).foregroundStyle(.secondary).frame(minWidth: 36)
+            Button {
+                guard !chatMatches.isEmpty else { return }
+                chatMatchIdx = (chatMatchIdx - 1 + chatMatches.count) % chatMatches.count
+            } label: { Image(systemName: "chevron.up").font(.caption) }.disabled(chatMatches.isEmpty)
+            Button {
+                guard !chatMatches.isEmpty else { return }
+                chatMatchIdx = (chatMatchIdx + 1) % chatMatches.count
+            } label: { Image(systemName: "chevron.down").font(.caption) }.disabled(chatMatches.isEmpty)
+            Button {
+                showChatSearch = false; chatSearchQuery = ""; chatMatches = []; currentMatchId = nil
+            } label: { Image(systemName: "xmark").font(.caption).foregroundStyle(.secondary) }.buttonStyle(.plain)
+        }
+        .padding(.horizontal, 12).padding(.vertical, 6)
+        .background(Color(UIColor.secondarySystemBackground))
+    }
+
+    private func updateChatMatches() {
+        let q = chatSearchQuery.trimmingCharacters(in: .whitespaces)
+        guard !q.isEmpty else { chatMatches = []; currentMatchId = nil; return }
+        var ids: [String] = []
+        for it in vm.items where it.kind == .user || it.kind == .assistant || it.kind == .tool {
+            let hay = (it.text + "\n" + it.output).lowercased()
+            guard hay.contains(q.lowercased()) else { continue }
+            let eid = vm.entries.first(where: { $0.single?.id == it.id || $0.group.contains(where: { $0.id == it.id }) })?.id ?? it.id
+            if !ids.contains(eid) { ids.append(eid) }
+        }
+        chatMatches = ids
+        chatMatchIdx = 0
+        currentMatchId = ids.first
+    }
+
     private var cleanModelLabel: String {
         let raw = modelLabel
         if let range = raw.range(of: "·") {
@@ -684,6 +795,7 @@ struct ChatView: View {
     private var composerBar: some View {
         VStack(spacing: 6) {
             slashMenu
+            mentionSuggestionBar
             queueBar
             statusPillsRow
             composerCardBody
@@ -691,6 +803,8 @@ struct ChatView: View {
         .padding(.top, 4).padding(.bottom, 10)
         .background(Color(UIColor.systemBackground))
         .photosPicker(isPresented: $showPhotoLibrary, selection: $photoItems, maxSelectionCount: 10, matching: .images)
+        .onChange(of: draft) { _, _ in updateMentionQuery() }
+        .onDisappear { mentionTask?.cancel() }
     }
 
     private var localSlashCommands: [(String, String)] {

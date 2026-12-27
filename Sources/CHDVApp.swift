@@ -58,26 +58,29 @@ struct CHDVApp: App {
 
 struct MainTabsView: View {
     @EnvironmentObject var app: AppState
-    @State private var tab = 0
+    @State private var tab = 1
 
     var body: some View {
         TabView(selection: $tab) {
+            TasksCenterView(api: app.api)
+                .tabItem { Label(tr("Задачи", "Tasks"), systemImage: "checklist") }
+                .tag(0)
             SessionsTabView(api: app.api, selectedTab: $tab)
                 .tabItem { Label(tr("Сессии", "Sessions"), systemImage: "bubble.left.and.bubble.right.fill") }
-                .tag(0)
+                .tag(1)
             ModelsTabView()
                 .tabItem { Label(tr("Модели", "Models"), systemImage: "sparkles") }
-                .tag(1)
+                .tag(2)
             SettingsTabView()
                 .tabItem { Label(tr("Настройки", "Settings"), systemImage: "gearshape.fill") }
-                .tag(2)
+                .tag(3)
         }
         .tint(Brand.accent)
         .onChange(of: app.requestedSessionID) { _, v in
-            if v != nil { tab = 0 }
+            if v != nil { tab = 1 }
         }
         .onChange(of: app.incomingDraft != nil) { _, v in
-            if v { tab = 0 }
+            if v { tab = 1 }
         }
     }
 }

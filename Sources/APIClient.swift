@@ -274,6 +274,23 @@ final class APIClient: @unchecked Sendable {
         return try decodeEnvelope(data: data, http: http, label: "\(method) \(path.prefix(60))")
     }
 
+    func pendingInteractionsList(sessionId: String) async throws -> [InteractionVM] {
+        let d = try await request(path: "/sessions/\(sessionId)/interactions", timeout: 20)
+        return d.arr("items").map { InteractionVM(raw: $0) }.filter { !$0.id.isEmpty }
+    }
+
+    func fsSuggestFiles(sessionId: String, query: String) async throws -> [(path: String, name: String, isDir: Bool)] {
+        let d = try await request(path: "/sessions/\(sessionId)/fs:suggest", method: "POST", body: [
+            "query": query, "limit": 25, "follow_gitignore": true, "show_hidden": false
+        ], timeout: 20)
+        return d.arr("items").compactMap { e in
+            let p = e.s("path")
+            if p.isEmpty { return nil }
+            let kind = e.s("kind")
+            return (path: p, name: e.s("name", default: (p as NSString).lastPathComponent), isDir: kind == "dir" || kind == "directory")
+        }
+    }
+
     func meta() async throws -> [String: Any] { try await request(path: "/meta", timeout: 20) }
 
     func sessions(archived: Bool = false) async throws -> [SessionVM] {
@@ -311,6 +328,10 @@ final class APIClient: @unchecked Sendable {
             var meta = detail.dict("metadata")
             meta["client"] = "chdv-ios"
             meta["max_notify"] = maxNotify
+            let nd = (UserDefaults.standard.object(forKey: "chdv.notifyDone") as? Bool) ?? true
+            let nw = (UserDefaults.standard.object(forKey: "chdv.notifyDecision") as? Bool) ?? true
+            meta["max_notify_done"] = nd
+            meta["max_notify_decision"] = nw
             _ = try? await request(path: "/sessions/\(sessionId)/profile", method: "POST", body: ["metadata": meta], timeout: 15)
         } catch {}
     }

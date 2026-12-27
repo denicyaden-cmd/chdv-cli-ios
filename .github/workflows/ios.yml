@@ -17,6 +17,11 @@ jobs:
       - name: Generate Xcode project
         run: xcodegen generate
 
+      - name: Run unit tests
+        run: |
+          SIM=$(xcrun simctl list -j devices available | python3 -c "import sys,json; d=json.load(sys.stdin)['devices']; names=[x['name'] for k in sorted(d.keys(), reverse=True) for x in d[k] if 'iPhone' in x['name']]; print(names[0])")
+          xcodebuild -project CHDVCLI.xcodeproj -scheme CHDVCLI -sdk iphonesimulator -destination "platform=iOS Simulator,name=$SIM" CODE_SIGNING_ALLOWED=NO test
+
       - name: Build unsigned app
         run: |
           xcodebuild -project CHDVCLI.xcodeproj -scheme CHDVCLI -configuration Release \

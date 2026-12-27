@@ -191,7 +191,10 @@ struct SessionsTabView: View {
             if hSizeClass == .regular { ipadBody } else { phoneBody }
         }
         .task { await initialLoad() }
-        .onAppear { Task { await store.refresh() } }
+        .onAppear {
+            Task { await store.refresh() }
+            if let d = app.incomingDraft { Task { await handleIncoming(d) } }
+        }
         .onChange(of: app.requestedSessionID) { _, sid in
             guard let sid else { return }
             app.requestedSessionID = nil
@@ -413,7 +416,7 @@ struct SessionsTabView: View {
         while !Task.isCancelled {
             try? await Task.sleep(nanoseconds: 15_000_000_000)
             if Task.isCancelled { break }
-            if selectedTab == 0 { await store.refresh() }
+            if selectedTab == 1 { await store.refresh() }
         }
     }
 

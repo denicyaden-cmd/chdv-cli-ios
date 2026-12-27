@@ -46,13 +46,17 @@ enum ThemeManager {
         override.isEmpty ? ThemePresets.find(preset).bubble : override
     }
 
-    static func readableText(on hex: String) -> Color {
+    static func isLightHex(_ hex: String) -> Bool {
         let clean = hex.hasPrefix("#") ? String(hex.dropFirst()) : hex
         var value: UInt64 = 0
         Scanner(string: clean).scanHexInt64(&value)
         let r = Double((value >> 16) & 0xFF), g = Double((value >> 8) & 0xFF), b = Double(value & 0xFF)
         let lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255.0
-        return lum > 0.53 ? Color(hex: "07131A") : Color(white: 0.97)
+        return lum > 0.53
+    }
+
+    static func readableText(on hex: String) -> Color {
+        isLightHex(hex) ? Color(hex: "07131A") : Color(white: 0.97)
     }
 }
 

@@ -200,6 +200,8 @@ struct GeneralHubTab: View {
     @AppStorage("chdv.toolSummary") private var toolSummary = true
     @AppStorage("chdv.autoTitle") private var autoTitle = true
     @AppStorage("chdv.notifySound") private var notifySound = true
+    @AppStorage("chdv.notifyDone") private var notifyDone = true
+    @AppStorage("chdv.notifyDecision") private var notifyDecision = true
     @AppStorage("chdv.transcriptFont") private var transcriptFont = "default"
     @AppStorage("chdv.codeFont") private var codeFont = "mono"
     @State private var showClassic = false
@@ -366,6 +368,11 @@ struct GeneralHubTab: View {
 
                 CardBox(tr("Уведомления", "Notifications")) {
                     Toggle(tr("Системные уведомления на iPhone", "System notifications"), isOn: $app.localNotifyEnabled)
+                    Divider()
+                    Toggle("Задача завершена (MAX)", isOn: $notifyDone)
+                        .onChange(of: notifyDone) { _, _ in app.syncNotifyFlags() }
+                    Toggle("Нужно моё решение (MAX)", isOn: $notifyDecision)
+                        .onChange(of: notifyDecision) { _, _ in app.syncNotifyFlags() }
                     Divider()
                     Toggle(tr("Звук уведомлений", "Notification sound"), isOn: $notifySound)
                     Divider()
