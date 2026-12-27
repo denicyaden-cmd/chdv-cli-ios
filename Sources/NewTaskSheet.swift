@@ -56,6 +56,10 @@ struct NewTaskSheet: View {
                         TextField("Суффикс ветки латиницей (необязательно)", text: $branchSlug)
                             .autocorrectionDisabled().textInputAutocapitalization(.never).font(.caption)
                     }
+                    NavigationLink("Управление изолированными копиями…") {
+                        WorktreesSheet().environmentObject(app)
+                    }
+                    .font(.caption)
                 }
 
                 Section(header: Text("Первая задача (необязательно)")) {

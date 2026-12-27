@@ -45,4 +45,15 @@ final class CHDVCoreTests: XCTestCase {
         XCTAssertEqual(item.mediaRefs.first?.fileId, "f_123abc")
         XCTAssertEqual(item.mediaRefs.first?.isImage, true)
     }
+
+    func testModelCatalogLogicFilterAndFastPower() {
+        let m1 = ModelOption(json: ["model": "AIShop/claude-haiku-4-5", "display_name": "Claude Haiku 4.5", "provider": "AIShop", "max_context_size": 200000])
+        let m2 = ModelOption(json: ["model": "AIShop/claude-opus-4-6", "display_name": "Claude Opus 4.6", "provider": "AIShop", "max_context_size": 200000])
+        let m3 = ModelOption(json: ["model": "OpenAI/gpt-x", "display_name": "GPT X", "provider": "OpenAI", "max_context_size": 128000])
+        XCTAssertTrue(ModelCatalogLogic.isFast(m1))
+        XCTAssertTrue(ModelCatalogLogic.isPower(m2))
+        XCTAssertEqual(ModelCatalogLogic.filter(models: [m1, m2, m3], query: "", filter: "prov:OpenAI", favorites: []).count, 1)
+        XCTAssertEqual(ModelCatalogLogic.filter(models: [m1, m2, m3], query: "", filter: "fav", favorites: [m2.alias]).first?.alias, m2.alias)
+        XCTAssertEqual(ModelCatalogLogic.filter(models: [m1, m2, m3], query: "haiku", filter: "all", favorites: []).count, 1)
+    }
 }

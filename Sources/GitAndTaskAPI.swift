@@ -72,4 +72,13 @@ extension APIClient {
         let d = try await request(path: "/sessions/\(sessionId)/environments", timeout: 25)
         return d.arr("environments").map { (id: $0.s("environment_id"), type: $0.s("type"), status: $0.s("status")) }.filter { !$0.id.isEmpty }
     }
+
+    func wtList(repoRoot: String) async throws -> [(path: String, branch: String, head: String)] {
+        let d = try await toolsRequest(path: "/worktree/list", method: "POST", body: ["repo_root": repoRoot])
+        return d.arr("items").map { ($0.s("path"), $0.s("branch"), $0.s("head")) }.filter { !$0.path.isEmpty }
+    }
+
+    func wtRemove(worktreePath: String) async throws {
+        _ = try await toolsRequest(path: "/worktree/remove", method: "POST", body: ["worktree_path": worktreePath])
+    }
 }

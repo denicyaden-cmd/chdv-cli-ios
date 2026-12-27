@@ -1,76 +1,420 @@
 import SwiftUI
+import UIKit
+
+enum ModelCatalogLogic {
+    static func searchBlob(_ m: ModelOption) -> String {
+        "\(m.display) \(m.alias) \(m.provider)".lowercased()
+    }
+
+    static func isFast(_ m: ModelOption) -> Bool {
+        let s = searchBlob(m)
+        return ["flash", "haiku", "mini", "lite", "turbo", "fast"].contains(where: { s.contains($0) })
+    }
+
+    static func isPower(_ m: ModelOption) -> Bool {
+        let s = searchBlob(m)
+        return ["opus", "fable", "pro", "o1", "o3", "thinking", "deepseek-r"].contains(where: { s.contains($0) })
+    }
+
+    static func badgeHex(_ m: ModelOption) -> String {
+        let s = searchBlob(m)
+        if s.contains("claude") || s.contains("anthropic") { return "D97757" }
+        if s.contains("deepseek") { return "4D6BFE" }
+        if s.contains("gemini") || s.contains("google") { return "38BDF8" }
+        if s.contains("kimi") || s.contains("moonshot") { return "8B5CF6" }
+        if s.contains("openai") || s.contains("gpt") || s.contains("o1") || s.contains("o3") { return "10A37F" }
+        return "1A8CFF"
+    }
+
+    static func filter(models: [ModelOption], query: String, filter: String, favorites: Set<String>) -> [ModelOption] {
+        var out = models
+        switch filter {
+        case "fav": out = out.filter { favorites.contains($0.alias) }
+        case "fast": out = out.filter { isFast($0) }
+        case "power": out = out.filter { isPower($0) }
+        default:
+            if filter.hasPrefix("prov:") {
+                let p = String(filter.dropFirst(5))
+                out = out.filter { ($0.provider.isEmpty ? "Другие" : $0.provider) == p }
+            }
+        }
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if !q.isEmpty { out = out.filter { searchBlob($0).contains(q) } }
+        return out
+    }
+}
 
 struct ModelsTabView: View {
     @EnvironmentObject var app: AppState
     @State private var search = ""
+    @State private var filter = "all"
+    @State private var favorites: Set<String> = []
+    @State private var expanded: Set<String> = []
+    @State private var isRefreshing = false
+    @State private var hasLoadedOnce = false
+    @State private var lastUpdated: Date?
+    @State private var serverDefaultModel = ""
+    @State private var toast: String?
 
-    private var providers: [String] {
-        let set = Set(filtered.map { $0.provider.isEmpty ? "Другие" : $0.provider })
-        return Array(set).sorted()
+    private var accentIsLight: Bool { ThemeManager.isLightHex(Brand.palette.accent) }
+
+    private var allProviders: [String] {
+        let set = Set(app.models.map { $0.provider.isEmpty ? "Другие" : $0.provider })
+        return set.sorted()
     }
 
     private var filtered: [ModelOption] {
-        let q = search.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !q.isEmpty else { return app.models }
-        return app.models.filter { $0.display.lowercased().contains(q) || $0.alias.lowercased().contains(q) || $0.provider.lowercased().contains(q) }
+        ModelCatalogLogic.filter(models: app.models, query: search, filter: filter, favorites: favorites)
     }
 
-    private func contextText(_ size: Int) -> String {
-        if size >= 1_000_000 { return String(format: "%.1fM контекст", Double(size) / 1_000_000) }
-        if size >= 1_000 { return "\(size / 1_000)K контекст" }
-        return size > 0 ? "\(size)" : ""
+    private var providersInFiltered: [String] {
+        if filter.hasPrefix("prov:") { return [String(filter.dropFirst(5))] }
+        let set = Set(filtered.map { $0.provider.isEmpty ? "Другие" : $0.provider })
+        return set.sorted()
+    }
+
+    private var heroModel: ModelOption? {
+        if !app.selectedModel.isEmpty {
+            if let m = app.models.first(where: { $0.alias == app.selectedModel }) { return m }
+            return nil
+        }
+        guard !serverDefaultModel.isEmpty else { return nil }
+        return app.models.first(where: { $0.alias == serverDefaultModel })
+            ?? app.models.first(where: { $0.alias.hasSuffix("/" + serverDefaultModel) })
+            ?? app.models.first(where: { $0.display.lowercased() == serverDefaultModel.lowercased() })
+    }
+
+    private func contextShort(_ size: Int) -> String {
+        if size >= 1_000_000 { return String(format: "%.1fM", Double(size) / 1_000_000) }
+        if size >= 1_000 { return "\(size / 1_000)K" }
+        return size > 0 ? "\(size)" : "—"
+    }
+
+    private func emblem(_ m: ModelOption, size: CGFloat) -> some View {
+        let hex = ModelCatalogLogic.badgeHex(m)
+        let letter = String(m.display.trimmingCharacters(in: .whitespaces).prefix(1)).uppercased()
+        return ZStack {
+            Circle().fill(LinearGradient(colors: [Color(hex: hex).opacity(0.9), Color(hex: hex).opacity(0.55)], startPoint: .topLeading, endPoint: .bottomTrailing))
+            Text(letter.isEmpty ? "✦" : letter).font(.system(size: size * 0.44, weight: .bold, design: .rounded)).foregroundStyle(.white)
+        }
+        .frame(width: size, height: size)
+    }
+
+    private var heroCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text(app.selectedModel.isEmpty ? "ПО УМОЛЧАНИЮ СЕРВЕРА" : "ТВОЙ ВЫБОР В ПРИЛОЖЕНИИ")
+                    .font(.caption2.weight(.bold))
+                    .tracking(0.8)
+                    .foregroundStyle(Brand.accent)
+                Spacer()
+                Image(systemName: "sparkles").font(.subheadline).foregroundStyle(Brand.accent)
+            }
+            HStack(spacing: 14) {
+                if let m = heroModel {
+                    emblem(m, size: 52)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(m.display).font(.title3.weight(.bold)).foregroundStyle(.primary).lineLimit(2)
+                        Text("\(m.provider.isEmpty ? "AI" : m.provider) · контекст \(contextShort(m.maxContext))")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                    }
+                } else {
+                    ZStack {
+                        Circle().fill(Brand.accent.opacity(0.2))
+                        Image(systemName: "server.rack").font(.title3).foregroundStyle(Brand.accent)
+                    }
+                    .frame(width: 52, height: 52)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(serverDefaultModel.isEmpty ? (app.selectedModel.isEmpty ? "Модель из конфига сервера" : app.selectedModel) : serverDefaultModel)
+                            .font(.headline).foregroundStyle(.primary).lineLimit(2)
+                        Text("Название подтянется из /models и /config").font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            if !app.selectedModel.isEmpty {
+                Button {
+                    select("", name: "модель по умолчанию сервера")
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "arrow.uturn.backward.circle")
+                        Text("Вернуть выбор конфига сервера").font(.caption.weight(.medium))
+                    }
+                    .foregroundStyle(Brand.accent)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(18)
+        .background(
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                .fill(LinearGradient(colors: [Brand.accent.opacity(0.20), Brand.card], startPoint: .topLeading, endPoint: .bottomTrailing))
+                .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(Brand.accent.opacity(0.38), lineWidth: 1))
+        )
+    }
+
+    private var serverDefaultRow: some View {
+        Button {
+            select("", name: "модель по умолчанию сервера")
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "gearshape.2.fill").font(.body).foregroundStyle(Brand.accent).frame(width: 28)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("По умолчанию сервера").font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
+                    Text("Берётся из конфига chdv-cli\(serverDefaultModel.isEmpty ? "" : " (\(serverDefaultModel))")")
+                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+                Spacer()
+                selectionMark(app.selectedModel.isEmpty)
+            }
+            .padding(.horizontal, 14).padding(.vertical, 12)
+            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Brand.card))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func chip(title: String, icon: String?, value: String) -> some View {
+        let active = filter == value
+        return Button {
+            withAnimation(.easeInOut(duration: 0.18)) { filter = value }
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        } label: {
+            HStack(spacing: 5) {
+                if let icon { Image(systemName: icon).font(.caption.weight(.semibold)) }
+                Text(title).font(.subheadline.weight(.medium)).lineLimit(1)
+            }
+            .padding(.horizontal, 13).padding(.vertical, 8)
+            .background(Capsule().fill(active ? Brand.accent : Brand.card))
+            .foregroundStyle(active ? (accentIsLight ? Color(hex: "07131A") : Color.white) : Color.primary)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var chipBar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                chip(title: "Все", icon: nil, value: "all")
+                chip(title: "Избранное", icon: "star.fill", value: "fav")
+                chip(title: "Быстрые", icon: "bolt.fill", value: "fast")
+                chip(title: "Мощные", icon: "brain.head.profile", value: "power")
+                ForEach(allProviders, id: \.self) { p in
+                    chip(title: p, icon: nil, value: "prov:" + p)
+                }
+            }
+            .padding(.horizontal, 16)
+        }
+    }
+
+    private func selectionMark(_ on: Bool) -> some View {
+        ZStack {
+            if on {
+                Circle().fill(Brand.accent)
+                Image(systemName: "checkmark").font(.caption.weight(.bold)).foregroundStyle(accentIsLight ? Color(hex: "07131A") : Color.white)
+            } else {
+                Circle().strokeBorder(Color.secondary.opacity(0.35), lineWidth: 1.5)
+            }
+        }
+        .frame(width: 24, height: 24)
+    }
+
+    private func badges(_ m: ModelOption) -> some View {
+        HStack(spacing: 6) {
+            Text("\(contextShort(m.maxContext)) контекст")
+                .font(.caption2.weight(.medium)).foregroundStyle(.secondary)
+                .padding(.horizontal, 7).padding(.vertical, 3)
+                .background(Capsule().fill(Color.primary.opacity(0.07)))
+            if ModelCatalogLogic.isFast(m) {
+                Text("⚡ быстрая").font(.caption2.weight(.medium)).foregroundStyle(Brand.accent)
+                    .padding(.horizontal, 7).padding(.vertical, 3)
+                    .background(Capsule().fill(Brand.accent.opacity(0.13)))
+            }
+        }
+    }
+
+    private func modelCard(_ m: ModelOption) -> some View {
+        let isSel = app.selectedModel == m.alias
+        let isFav = favorites.contains(m.alias)
+        return HStack(spacing: 12) {
+            HStack(spacing: 12) {
+                emblem(m, size: 42)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(m.display).font(.subheadline.weight(.semibold)).foregroundStyle(.primary).lineLimit(1)
+                    Text(m.alias).font(.caption2.monospaced()).foregroundStyle(.secondary).lineLimit(1)
+                    badges(m)
+                }
+            }
+            Spacer(minLength: 6)
+            Button {
+                toggleFavorite(m.alias)
+            } label: {
+                Image(systemName: isFav ? "star.fill" : "star")
+                    .font(.body).foregroundStyle(isFav ? Color(hex: "F5C451") : Color.secondary.opacity(0.5))
+                    .frame(width: 34, height: 34)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            selectionMark(isSel)
+        }
+        .padding(12)
+        .background(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .fill(Brand.card)
+                .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(isSel ? Brand.accent.opacity(0.65) : Color.white.opacity(0.06), lineWidth: isSel ? 1.4 : 1))
+        )
+        .contentShape(Rectangle())
+        .onTapGesture { select(m.alias, name: m.display) }
+        .contextMenu {
+            Button { toggleFavorite(m.alias) } label: { Label(isFav ? "Убрать из избранного" : "В избранное", systemImage: isFav ? "star.slash" : "star") }
+            Button { UIPasteboard.general.string = m.alias } label: { Label("Скопировать ID модели", systemImage: "doc.on.doc") }
+        }
+    }
+
+    private func sectionView(_ provider: String) -> some View {
+        let allItems = filtered.filter { ($0.provider.isEmpty ? "Другие" : $0.provider) == provider }
+        let showAll = expanded.contains(provider) || filter != "all" || !search.trimmingCharacters(in: .whitespaces).isEmpty
+        let visibleItems = showAll ? allItems : Array(allItems.prefix(8))
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text(provider).font(.headline).foregroundStyle(.primary)
+                Text("\(allItems.count)").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    .padding(.horizontal, 7).padding(.vertical, 2).background(Capsule().fill(Color.primary.opacity(0.08)))
+                Spacer()
+            }
+            .padding(.horizontal, 2)
+            ForEach(visibleItems) { m in modelCard(m) }
+            if !showAll && allItems.count > 8 {
+                Button {
+                    withAnimation { _ = expanded.insert(provider) }
+                } label: {
+                    HStack {
+                        Text("Показать ещё \(allItems.count - 8)").font(.subheadline.weight(.medium)).foregroundStyle(Brand.accent)
+                        Spacer()
+                        Image(systemName: "chevron.down").font(.caption).foregroundStyle(Brand.accent)
+                    }
+                    .padding(12)
+                    .background(RoundedRectangle(cornerRadius: 14).fill(Brand.accent.opacity(0.08)))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.top, 4)
+    }
+
+    private var skeletonView: some View {
+        VStack(spacing: 12) {
+            ForEach(0..<6, id: \.self) { _ in
+                RoundedRectangle(cornerRadius: 18).fill(Brand.card).frame(height: 88).opacity(0.7)
+            }
+        }
+        .redacted(reason: .placeholder)
+    }
+
+    private var emptyView: some View {
+        VStack(spacing: 12) {
+            Image(systemName: filter == "fav" ? "star" : "magnifyingglass").font(.largeTitle).foregroundStyle(Brand.accent)
+            Text(filter == "fav" ? "В избранном пока пусто" : "Модели не найдены").font(.headline).foregroundStyle(.primary)
+            Text(filter == "fav" ? "Нажми ☆ на карточке модели, чтобы закрепить её здесь." : "Попробуй другой запрос или сбрось фильтры.").font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            Button("Сбросить фильтры") { search = ""; filter = "all" }
+                .font(.subheadline.weight(.semibold)).foregroundStyle(Brand.accent)
+        }
+        .padding(32)
+        .frame(maxWidth: .infinity)
     }
 
     var body: some View {
         NavigationStack {
-            List {
-                Section(header: Text("Основной выбор"), footer: Text("Здесь выбирается модель по умолчанию для сообщений из приложения. В самом чате модель можно сменить чипом над полем ввода.")) {
-                    Button {
-                        app.selectedModel = ""
-                    } label: {
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("Модель по умолчанию сервера").font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
-                                Text("Берётся из конфига chdv-cli (сейчас AIShop)").font(.caption).foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            if app.selectedModel.isEmpty { Image(systemName: "checkmark.circle.fill").foregroundStyle(Brand.mint) }
-                        }
-                    }
-                }
-
-                ForEach(providers, id: \.self) { provider in
-                    Section(header: Text(provider)) {
-                        ForEach(filtered.filter { ($0.provider.isEmpty ? "Другие" : $0.provider) == provider }) { m in
-                            Button {
-                                app.selectedModel = m.alias
-                            } label: {
-                                HStack(alignment: .top) {
-                                    VStack(alignment: .leading, spacing: 3) {
-                                        Text(m.display).font(.subheadline).foregroundStyle(.primary)
-                                        Text(m.alias).font(.caption2).foregroundStyle(.secondary)
-                                        Text(contextText(m.maxContext)).font(.caption2).foregroundStyle(.secondary)
-                                    }
-                                    Spacer()
-                                    if app.selectedModel == m.alias {
-                                        Image(systemName: "checkmark.circle.fill").foregroundStyle(Brand.mint)
-                                    }
-                                }
+            ZStack {
+                Color(hex: Brand.palette.bg).ignoresSafeArea()
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 14) {
+                        heroCard.padding(.horizontal, 16)
+                        serverDefaultRow.padding(.horizontal, 16)
+                        chipBar.padding(.vertical, 2)
+                        if app.models.isEmpty && !hasLoadedOnce {
+                            skeletonView.padding(.horizontal, 16)
+                        } else if filtered.isEmpty {
+                            emptyView.padding(.horizontal, 16)
+                        } else {
+                            ForEach(providersInFiltered, id: \.self) { p in
+                                sectionView(p).padding(.horizontal, 16)
                             }
                         }
+                        Color.clear.frame(height: 24)
                     }
+                    .padding(.top, 4)
                 }
             }
-            .navigationTitle(tr("Модели", "Models"))
-            .searchable(text: $search, prompt: "Поиск модели или провайдера")
+            .navigationTitle("Модели")
+            .navigationBarTitleDisplayMode(.large)
+            .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: "Найти модель или провайдера")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button { app.loadModels() } label: { Image(systemName: "arrow.clockwise") }
+                    Button {
+                        Task { await refresh() }
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                            .rotationEffect(.degrees(isRefreshing ? 360 : 0))
+                            .foregroundStyle(Brand.accent)
+                    }
+                    .disabled(isRefreshing)
+                    .accessibilityLabel("Обновить модели")
+                }
+            }
+            .overlay(alignment: .bottom) {
+                if let toast {
+                    Text(toast)
+                        .font(.subheadline.weight(.medium)).foregroundStyle(.primary)
+                        .padding(.horizontal, 16).padding(.vertical, 11)
+                        .background(Capsule().fill(Brand.card).shadow(color: .black.opacity(0.35), radius: 10, y: 4))
+                        .padding(.bottom, 18)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
             }
             .task {
-                if app.models.isEmpty { app.loadModels() }
+                loadFavorites()
+                let ts = UserDefaults.standard.double(forKey: "chdv.modelsUpdatedAt")
+                if ts > 0 { lastUpdated = Date(timeIntervalSince1970: ts) }
+                await refresh()
             }
         }
+    }
+
+    private func loadFavorites() {
+        favorites = Set(UserDefaults.standard.stringArray(forKey: "chdv.favModels") ?? [])
+    }
+
+    private func toggleFavorite(_ alias: String) {
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        withAnimation(.spring(response: 0.25, dampingFraction: 0.7)) {
+            if favorites.contains(alias) { favorites.remove(alias) } else { favorites.insert(alias) }
+        }
+        UserDefaults.standard.set(Array(favorites), forKey: "chdv.favModels")
+    }
+
+    private func select(_ alias: String, name: String) {
+        app.selectedModel = alias
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        showToast("Модель: \(name)")
+    }
+
+    private func showToast(_ text: String) {
+        withAnimation(.easeOut(duration: 0.2)) { toast = text }
+        Task {
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            await MainActor.run { withAnimation { if toast == text { toast = nil } } }
+        }
+    }
+
+    private func refresh() async {
+        guard !isRefreshing else { return }
+        isRefreshing = true
+        await app.refreshModelsAsync()
+        if let cfg = try? await app.api.request(path: "/config", timeout: 20) {
+            serverDefaultModel = (cfg["default_model"] as? String) ?? (cfg["model"] as? String) ?? ""
+        }
+        lastUpdated = Date()
+        if let lastUpdated { UserDefaults.standard.set(lastUpdated.timeIntervalSince1970, forKey: "chdv.modelsUpdatedAt") }
+        isRefreshing = false
+        hasLoadedOnce = true
     }
 }
