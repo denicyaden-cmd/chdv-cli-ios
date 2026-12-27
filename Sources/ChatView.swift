@@ -34,6 +34,10 @@ struct ChatView: View {
     @AppStorage("chdv.toolSummary") private var toolSummary = true
     @State private var userDragging = false
     @State private var nearBottom = true
+    @State private var followOutput = true
+    @State private var didInitialScroll = false
+    @State private var hasUnseenBelow = false
+    @State private var scrollBottomRequests = 0
     @State private var scrollViewportH: CGFloat = 700
     @State private var draftBeforeDictation = ""
     @State private var showModels = false
@@ -160,22 +164,55 @@ struct ChatView: View {
                 .coordinateSpace(name: "chatScroll")
                 .background(GeometryReader { g in Color.clear.onAppear { scrollViewportH = g.size.height }.onChange(of: g.size.height) { _, h in scrollViewportH = h } })
                 .onPreferenceChange(BottomSentinelYKey.self) { y in
-                    let at = y <= scrollViewportH + 180
-                    if at != nearBottom { nearBottom = at }
-                }
-                .simultaneousGesture(DragGesture(minimumDistance: 5).onChanged { _ in userDragging = true }.onEnded { _ in
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { userDragging = false }
-                })
-                .scrollDismissesKeyboard(.interactively)
-                .onChange(of: vm.items.count) { _, _ in
-                    if nearBottom && !userDragging {
-                        withAnimation(.easeOut(duration: 0.32)) { proxy.scrollTo("bottom", anchor: .bottom) }
+                    let at = y <= scrollViewportH + 160
+                    if at != nearBottom {
+                        nearBottom = at
+                        if at {
+                            followOutput = true
+                            hasUnseenBelow = false
+                        } else if userDragging {
+                            followOutput = false
+                        }
                     }
                 }
-                .onChange(of: lastLen) { _, _ in
-                    guard vm.isRunning, nearBottom, !userDragging, Date().timeIntervalSince(lastAutoScroll) > 0.6 else { return }
-                    lastAutoScroll = Date()
-                    withAnimation(.easeInOut(duration: 0.28)) { proxy.scrollTo("bottom", anchor: .bottom) }
+                .simultaneousGesture(DragGesture(minimumDistance: 5).onChanged { _ in
+                    userDragging = true
+                    if !nearBottom { followOutput = false }
+                }.onEnded { _ in
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
+                        userDragging = false
+                        if nearBottom { followOutput = true; hasUnseenBelow = false }
+                    }
+                })
+                .scrollDismissesKeyboard(.interactively)
+                .onChange(of: vm.items.count) { _, _ in contentGrew(proxy: proxy, animated: true) }
+                .onChange(of: vm.entries.count) { _, _ in contentGrew(proxy: proxy, animated: true) }
+                .onChange(of: lastLen) { _, _ in contentGrew(proxy: proxy, animated: false) }
+                .onChange(of: scrollBottomRequests) { _, _ in
+                    followOutput = true
+                    hasUnseenBelow = false
+                    scrollToBottomNow(proxy: proxy, times: 4)
+                }
+                .overlay(alignment: .bottomTrailing) {
+                    if !nearBottom {
+                        Button {
+                            followOutput = true
+                            hasUnseenBelow = false
+                            withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo("bottom", anchor: .bottom) }
+                            scrollToBottomNow(proxy: proxy, times: 3)
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "arrow.down")
+                                if hasUnseenBelow || vm.isRunning { Text(vm.isRunning ? "Идёт ответ" : "Новые").font(.caption.weight(.semibold)) }
+                            }
+                            .padding(.horizontal, 13).padding(.vertical, 9)
+                            .background(Capsule().fill(Brand.card).overlay(Capsule().stroke(Brand.accent.opacity(hasUnseenBelow || vm.isRunning ? 0.8 : 0.35), lineWidth: 1)))
+                            .foregroundStyle(hasUnseenBelow || vm.isRunning ? Brand.accent : Color.primary)
+                            .shadow(color: .black.opacity(0.3), radius: 6, y: 3)
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.trailing, 14).padding(.bottom, 12)
+                    }
                 }
                 .onChange(of: toolSummary) { _, _ in vm.recomputeNow() }
                 .onChange(of: chatSearchQuery) { _, _ in updateChatMatches() }
@@ -422,6 +459,7 @@ struct ChatView: View {
             }
         case "retry":
             let txt = item.text.isEmpty ? "Повтори предыдущее действие" : item.text
+            requestScrollToBottom()
             Task { await vm.send(text: txt, model: app.selectedModel, permissionMode: app.permissionMode, planMode: app.planMode, thinking: app.thinkingLevel, attachments: [], maxNotify: app.maxNotifyEnabled, steer: vm.isRunning) }
         default: break
         }
@@ -431,6 +469,7 @@ struct ChatView: View {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         draft = ""
+        requestScrollToBottom()
         await vm.send(text: trimmed, model: app.selectedModel, permissionMode: app.permissionMode, planMode: app.planMode, thinking: app.thinkingLevel, attachments: [], maxNotify: app.maxNotifyEnabled, steer: vm.isRunning)
     }
 
@@ -474,6 +513,48 @@ struct ChatView: View {
         !hasPendingUploads && (!draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty)
     }
 
+    private func requestScrollToBottom() {
+        followOutput = true
+        hasUnseenBelow = false
+        scrollBottomRequests += 1
+    }
+
+    private func contentGrew(proxy: ScrollViewProxy, animated: Bool) {
+        if !didInitialScroll {
+            guard !vm.items.isEmpty else { return }
+            didInitialScroll = true
+            followOutput = true
+            proxy.scrollTo("bottom", anchor: .bottom)
+            scrollToBottomNow(proxy: proxy, times: 4)
+            return
+        }
+        if followOutput {
+            if userDragging { return }
+            if animated || Date().timeIntervalSince(lastAutoScroll) > 0.22 {
+                lastAutoScroll = Date()
+                if animated {
+                    withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("bottom", anchor: .bottom) }
+                } else {
+                    proxy.scrollTo("bottom", anchor: .bottom)
+                }
+            }
+        } else {
+            hasUnseenBelow = true
+        }
+    }
+
+    private func scrollToBottomNow(proxy: ScrollViewProxy, times: Int) {
+        proxy.scrollTo("bottom", anchor: .bottom)
+        Task { @MainActor in
+            var delayNs: UInt64 = 80_000_000
+            for _ in 0..<max(0, times - 1) {
+                try? await Task.sleep(nanoseconds: delayNs)
+                proxy.scrollTo("bottom", anchor: .bottom)
+                delayNs = delayNs * 2
+            }
+        }
+    }
+
     private func submit(steer: Bool) {
         guard canSend else { return }
         let text = draft
@@ -481,6 +562,7 @@ struct ChatView: View {
         draft = ""
         attachments = []
         inputFocused = false
+        requestScrollToBottom()
         Task {
             await vm.send(text: text, model: app.selectedModel, permissionMode: app.permissionMode, planMode: app.planMode, thinking: app.thinkingLevel, attachments: files, maxNotify: app.maxNotifyEnabled, steer: steer)
         }
