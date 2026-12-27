@@ -83,7 +83,7 @@ enum ChatExporter {
         ])
         let framesetter = CTFramesetterCreateWithAttributedString(full)
         let renderer = UIGraphicsPDFRenderer(bounds: pageRect)
-        let data = renderer.data { ctx in
+        let data = renderer.pdfData { ctx in
             var start = 0
             let total = full.length
             while start < total {

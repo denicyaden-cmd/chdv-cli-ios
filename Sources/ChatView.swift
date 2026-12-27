@@ -56,7 +56,7 @@ struct ChatView: View {
 
     private var hasPendingUploads: Bool { !activeUploads.isEmpty }
 
-    var body: some View {
+    private var baseScreen: some View {
         VStack(spacing: 0) {
             if vm.connState != .online {
                 HStack(spacing: 8) {
@@ -152,6 +152,11 @@ struct ChatView: View {
 
             composerBar
         }
+
+}
+
+    private var midScreen: some View {
+        baseScreen
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -198,6 +203,10 @@ struct ChatView: View {
                 }
             }
         }
+    }
+
+    var body: some View {
+        midScreen
         .confirmationDialog("Сжать контекст сессии?", isPresented: $confirmCompact) {
             Button("Сжать контекст") { Task { await vm.runSessionAction("compact") } }
             Button("Отмена", role: .cancel) {}
@@ -290,7 +299,9 @@ struct ChatView: View {
                 vm.errorText = "Файл не выбран: \(err.localizedDescription)"
             }
         }
+
     }
+
 
     private func handleUserAction(_ action: String, item: ChatItem) {
         switch action {
