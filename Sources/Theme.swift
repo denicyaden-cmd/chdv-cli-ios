@@ -16,14 +16,63 @@ extension Color {
     }
 }
 
+struct ThemePalette {
+    let id: String
+    let name: String
+    let bg: String
+    let card: String
+    let accent: String
+    let accent2: String
+    let bubble: String
+    let codeBg: String
+}
+
+enum ThemePresets {
+    static let all: [ThemePalette] = [
+        ThemePalette(id: "web", name: "Как в вебе", bg: "161616", card: "232323", accent: "1A8CFF", accent2: "4CC3FF", bubble: "2D2D32", codeBg: "1C1C1F"),
+        ThemePalette(id: "chdv", name: "Моя айдентика (ChDV зелёная)", bg: "071B17", card: "0E2A24", accent: "00E9A5", accent2: "00D8FE", bubble: "00D699", codeBg: "08221D"),
+        ThemePalette(id: "claude", name: "Claude Code (терракота)", bg: "1C1815", card: "2A231E", accent: "D97757", accent2: "E8926F", bubble: "5C3C2E", codeBg: "241E19"),
+        ThemePalette(id: "deepseek", name: "DeepSeek (синий)", bg: "0D152B", card: "172341", accent: "4D6BFE", accent2: "7C9BFF", bubble: "4D6BFE", codeBg: "101B36"),
+        ThemePalette(id: "ocean", name: "Сине-голубая", bg: "081B2C", card: "102B44", accent: "38BDF8", accent2: "67E8F9", bubble: "29B6F6", codeBg: "0B2136"),
+    ]
+
+    static func find(_ id: String) -> ThemePalette {
+        all.first(where: { $0.id == id }) ?? all[0]
+    }
+}
+
+enum ThemeManager {
+    static func bubbleHex(preset: String, override: String) -> String {
+        override.isEmpty ? ThemePresets.find(preset).bubble : override
+    }
+
+    static func readableText(on hex: String) -> Color {
+        let clean = hex.hasPrefix("#") ? String(hex.dropFirst()) : hex
+        var value: UInt64 = 0
+        Scanner(string: clean).scanHexInt64(&value)
+        let r = Double((value >> 16) & 0xFF), g = Double((value >> 8) & 0xFF), b = Double(value & 0xFF)
+        let lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255.0
+        return lum > 0.53 ? Color(hex: "07131A") : Color(white: 0.97)
+    }
+}
+
+extension UIColor {
+    func toHexString() -> String {
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        getRed(&r, green: &g, blue: &b, alpha: &a)
+        return String(format: "%02X%02X%02X", Int(r * 255), Int(g * 255), Int(b * 255))
+    }
+}
+
 enum Brand {
-    static let cyan = Color(hex: "00D8FE")
-    static let mint = Color(hex: "00E9A5")
-    static let accent = Color(hex: "00C896")
+    static var palette: ThemePalette { ThemePresets.find(UserDefaults.standard.string(forKey: "chdv.themePreset") ?? "web") }
+    static var cyan: Color { Color(hex: palette.accent2) }
+    static var mint: Color { Color(hex: palette.accent) }
+    static var accent: Color { Color(hex: palette.accent) }
     static let ink = Color(hex: "04101F")
     static let navy = Color(hex: "0A1E3A")
-    static let card = Color(hex: "0D1E35")
-    static let codeBg = Color(hex: "081627")
+    static var card: Color { Color(hex: palette.card) }
+    static var codeBg: Color { Color(hex: palette.codeBg) }
     static let border = Color.white.opacity(0.10)
 }
 

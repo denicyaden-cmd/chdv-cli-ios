@@ -25,6 +25,7 @@ final class AppState: ObservableObject {
     @Published var thinkingLevel: String { didSet { defaults.set(thinkingLevel, forKey: "chdv.thinking") } }
     @Published var selectedModel: String { didSet { defaults.set(selectedModel, forKey: "chdv.model") } }
     @Published var language: String { didSet { defaults.set(language, forKey: "chdv.lang") } }
+    @Published var themePreset: String { didSet { defaults.set(themePreset, forKey: "chdv.themePreset") } }
     @Published var pinnedSessionIDs: [String] { didSet { defaults.set(pinnedSessionIDs, forKey: "chdv.pinned") } }
     @Published var requestedSessionID: String?
     @Published var incomingDraft: IncomingDraft?
@@ -114,6 +115,7 @@ final class AppState: ObservableObject {
         thinkingLevel = defaults.string(forKey: "chdv.thinking") ?? ""
         selectedModel = defaults.string(forKey: "chdv.model") ?? ""
         language = defaults.string(forKey: "chdv.lang") ?? "ru"
+        themePreset = defaults.string(forKey: "chdv.themePreset") ?? "web"
         pinnedSessionIDs = defaults.stringArray(forKey: "chdv.pinned") ?? []
         if !defaults.bool(forKey: "chdv.migratedToAI") {
             defaults.set(true, forKey: "chdv.migratedToAI")

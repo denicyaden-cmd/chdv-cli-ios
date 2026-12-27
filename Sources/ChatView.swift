@@ -28,6 +28,7 @@ struct ChatView: View {
     @State private var draft = ""
     @FocusState private var inputFocused: Bool
     @AppStorage("chdv.fontScale") private var fontScale: Double = 1.0
+    @AppStorage("chdv.themePreset") private var themePreset = "web"
     @State private var showPhotoLibrary = false
     @AppStorage("chdv.sendWhileRunning") private var sendWhileRunning = "steer"
     @AppStorage("chdv.toolSummary") private var toolSummary = true
@@ -456,8 +457,7 @@ struct ChatView: View {
     }
 
     private var cardBg: some View {
-        Color(UIColor.secondarySystemBackground)
-            .overlay(Color.white.opacity(0.03))
+        Color(hex: ThemePresets.find(themePreset).card)
     }
 
     private var composerBar: some View {
@@ -465,7 +465,7 @@ struct ChatView: View {
             slashMenu
             queueBar
 
-            VStack(spacing: 6) {
+            VStack(spacing: 10) {
                 if !attachments.isEmpty || !activeUploads.isEmpty {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 10) {
@@ -512,12 +512,14 @@ struct ChatView: View {
 
                 HStack(alignment: .top) {
                     TextField(tr("Введите сообщение…", "Type a message…"), text: $draft, axis: .vertical)
-                        .lineLimit(1...7)
-                        .font(.system(size: 16 * fontScale))
-                        .padding(.leading, 8).padding(.top, attachments.isEmpty && activeUploads.isEmpty ? 8 : 2)
+                        .lineLimit(2...8)
+                        .font(.system(size: 16.5 * fontScale))
+                        .lineSpacing(4)
+                        .frame(minHeight: 58, alignment: .topLeading)
+                        .padding(.top, attachments.isEmpty && activeUploads.isEmpty ? 4 : 2)
                         .focused($inputFocused)
                 }
-                .padding(.horizontal, 6)
+                .padding(.horizontal, 12)
 
                 HStack(spacing: 10) {
                     Menu {
@@ -568,7 +570,7 @@ struct ChatView: View {
                     Button { showModels = true } label: {
                         HStack(spacing: 4) {
                             Text(cleanModelLabel)
-                                .font(.system(size: 13 * fontScale))
+                                .font(.system(size: 14.5 * fontScale))
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
                             Image(systemName: "chevron.down").font(.system(size: 9)).foregroundStyle(.secondary)
@@ -627,14 +629,14 @@ struct ChatView: View {
                         .buttonStyle(.plain).disabled(!canSend)
                     }
                 }
-                .padding(.horizontal, 8).padding(.bottom, 4)
+                .padding(.horizontal, 12).padding(.bottom, 10).padding(.top, 2)
             }
             .background(cardBg)
-            .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(Color.white.opacity(0.10), lineWidth: 1))
-            .padding(.horizontal, 12)
+            .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous).stroke(Color.white.opacity(0.12), lineWidth: 1))
+            .padding(.horizontal, 14)
         }
-        .padding(.top, 4).padding(.bottom, 8)
+        .padding(.top, 4).padding(.bottom, 10)
         .background(Color(UIColor.systemBackground))
         .photosPicker(isPresented: $showPhotoLibrary, selection: $photoItems, maxSelectionCount: 10, matching: .images)
     }

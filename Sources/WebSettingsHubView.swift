@@ -203,6 +203,15 @@ struct GeneralHubTab: View {
     @AppStorage("chdv.transcriptFont") private var transcriptFont = "default"
     @AppStorage("chdv.codeFont") private var codeFont = "mono"
     @State private var showClassic = false
+    @AppStorage("chdv.bubbleHex") private var bubbleHex = ""
+
+    private func colorBindingForBubble() -> Binding<Color> {
+        Binding(get: {
+            Color(hex: ThemeManager.bubbleHex(preset: app.themePreset, override: bubbleHex))
+        }, set: { newC in
+            bubbleHex = UIColor(newC).toHexString()
+        })
+    }
 
     private var fontPreset: String {
         if app.fontScale < 0.92 { return "small" }
@@ -214,6 +223,37 @@ struct GeneralHubTab: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 14) {
+                CardBox(tr("Цветовая тема приложения", "App theme")) {
+                    ForEach(ThemePresets.all, id: \.id) { p in
+                        Button { app.themePreset = p.id } label: {
+                            HStack(spacing: 10) {
+                                ZStack {
+                                    Circle().fill(Color(hex: p.bg)).frame(width: 26, height: 26).overlay(Circle().stroke(Color.white.opacity(0.2)))
+                                    Circle().fill(Color(hex: p.accent)).frame(width: 12, height: 12).offset(x: 6, y: -6)
+                                }
+                                Text(p.name).font(.subheadline).foregroundStyle(.primary)
+                                Spacer()
+                                if app.themePreset == p.id { Image(systemName: "checkmark").foregroundStyle(Brand.accent) }
+                            }
+                        }.buttonStyle(.plain)
+                        if p.id != ThemePresets.all.last?.id { Divider() }
+                    }
+                }
+
+                CardBox(tr("Цвет твоих пузырей в чате", "Your bubble color")) {
+                    HStack(spacing: 12) {
+                        ForEach(["00E9A5", "38BDF8", "4D6BFE", "D97757", "A78BFA", "F472B6", "2D2D32"], id: \.self) { hex in
+                            Button { bubbleHex = hex } label: {
+                                Circle().fill(Color(hex: hex)).frame(width: 28, height: 28)
+                                    .overlay(Circle().stroke(bubbleHex == hex ? Color.white : Color.clear, lineWidth: 2))
+                            }.buttonStyle(.plain)
+                        }
+                    }
+                    ColorPicker("Выбрать любой свой цвет", selection: colorBindingForBubble())
+                    Button("Вернуть цвет пузыря по выбранной теме") { bubbleHex = "" }.font(.caption)
+                    Text("Цвет текста внутри пузыря подбирается автоматически — читаемый на любом фоне.").font(.caption2).foregroundStyle(.secondary)
+                }
+
                 CardBox(tr("Параметры приложения", "App preferences")) {
                     Text(tr("Оформление", "Appearance")).font(.caption).foregroundStyle(.secondary)
                     Picker("", selection: $app.themeMode) {

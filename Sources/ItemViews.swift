@@ -226,7 +226,12 @@ struct ChatItemRow: View {
     var onUserAction: ((String, ChatItem) -> Void)? = nil
 
     @AppStorage("chdv.fontScale") private var fontScale: Double = 1.0
+    @AppStorage("chdv.themePreset") private var themePreset = "web"
+    @AppStorage("chdv.bubbleHex") private var bubbleHex = ""
     @State private var showDiffSheet = false
+
+    private var bubbleColor: Color { Color(hex: ThemeManager.bubbleHex(preset: themePreset, override: bubbleHex)) }
+    private var bubbleInk: Color { ThemeManager.readableText(on: ThemeManager.bubbleHex(preset: themePreset, override: bubbleHex)) }
 
     private var editOld: String { item.inputDict.s("old_string", default: item.inputDict.s("old_text")) }
     private var editNew: String { item.inputDict.s("new_string", default: item.inputDict.s("new_text")) }
@@ -244,13 +249,13 @@ struct ChatItemRow: View {
                     if !item.text.isEmpty {
                         Text(item.text)
                             .font(.system(size: 16 * fontScale))
-                            .foregroundStyle(Color(hex: "04101F"))
+                            .foregroundStyle(bubbleInk)
                             .textSelection(.enabled)
                     }
                 }
                 .padding(.horizontal, 13)
                 .padding(.vertical, 10)
-                .background(Brand.mint.opacity(0.92))
+                .background(bubbleColor)
                 .clipShape(RoundedRectangle(cornerRadius: 16))
                 .contextMenu {
                     Button { onUserAction?("copy", item) } label: { Label("Копировать", systemImage: "doc.on.doc") }
