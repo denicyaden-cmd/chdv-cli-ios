@@ -1,0 +1,75 @@
+import Foundation
+
+struct CIRunVM: Identifiable, Hashable {
+    var id: String { name + url }
+    let name: String
+    let status: String
+    let conclusion: String
+    let url: String
+}
+
+extension APIClient {
+    func wtCreate(repoRoot: String, slug: String, baseRef: String = "") async throws -> (path: String, branch: String) {
+        var body: [String: Any] = ["repo_root": repoRoot, "slug": slug]
+        if !baseRef.isEmpty { body["base_ref"] = baseRef }
+        let d = try await toolsRequest(path: "/worktree/create", method: "POST", body: body)
+        return (d.s("path"), d.s("branch"))
+    }
+
+    func branchCreate(repoRoot: String, name: String) async throws -> String {
+        let d = try await toolsRequest(path: "/branch/create", method: "POST", body: ["repo_root": repoRoot, "name": name])
+        return d.s("branch")
+    }
+
+    func gitCommitTools(repoRoot: String, message: String) async throws -> String {
+        let d = try await toolsRequest(path: "/git/commit", method: "POST", body: ["repo_root": repoRoot, "message": message])
+        return d.s("commit")
+    }
+
+    func gitPushTools(repoRoot: String) async throws -> String {
+        let d = try await toolsRequest(path: "/git/push", method: "POST", body: ["repo_root": repoRoot])
+        return d.s("output")
+    }
+
+    func openPRTools(repoRoot: String, title: String) async throws -> (url: String, number: Int) {
+        let d = try await toolsRequest(path: "/git/open-pr", method: "POST", body: ["repo_root": repoRoot, "title": title])
+        return (d.s("url"), d.i("number") ?? 0)
+    }
+
+    func ciStatusTools(repoRoot: String) async throws -> (state: String, runs: [CIRunVM]) {
+        let d = try await toolsRequest(path: "/git/ci", method: "POST", body: ["repo_root": repoRoot])
+        let runs = d.arr("runs").map { r in CIRunVM(name: r.s("name"), status: r.s("status"), conclusion: r.s("conclusion"), url: r.s("url")) }
+        return (d.s("state", default: "none"), runs)
+    }
+
+    func createSessionExtended(workspaceRoot: String, environmentId: String = "", environmentCwd: String = "") async throws -> String {
+        var body: [String: Any] = ["metadata": ["client": "chdv-ios"]]
+        if !environmentId.isEmpty && environmentId != "local" {
+            body["environment_id"] = environmentId
+            if !environmentCwd.trimmingCharacters(in: .whitespaces).isEmpty {
+                body["environment_cwd"] = environmentCwd.trimmingCharacters(in: .whitespaces)
+            } else if !workspaceRoot.isEmpty {
+                body["workspace_root"] = workspaceRoot
+            }
+        } else {
+            body["workspace_root"] = workspaceRoot.isEmpty ? "/home/denya" : workspaceRoot
+        }
+        let d = try await request(path: "/sessions", method: "POST", body: body, timeout: 60)
+        let sid = d.s("id")
+        if sid.isEmpty { throw ClientError(message: "Сервер не вернул ID сессии") }
+        return sid
+    }
+
+    func forkSessionAt(sessionId: String, turnIndex: Int?, title: String?) async throws -> String {
+        var body: [String: Any] = [:]
+        if let turnIndex, turnIndex >= 0 { body["turn_index"] = turnIndex }
+        if let title, !title.isEmpty { body["title"] = title }
+        let d = try await request(path: "/sessions/\(sessionId):fork", method: "POST", body: body, timeout: 90)
+        return d.s("id")
+    }
+
+    func listEnvironmentsFor(sessionId: String) async throws -> [(id: String, type: String, status: String)] {
+        let d = try await request(path: "/sessions/\(sessionId)/environments", timeout: 25)
+        return d.arr("environments").map { (id: $0.s("environment_id"), type: $0.s("type"), status: $0.s("status")) }.filter { !$0.id.isEmpty }
+    }
+}
