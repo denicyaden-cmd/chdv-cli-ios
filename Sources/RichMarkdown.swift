@@ -115,10 +115,10 @@ enum RichMarkdownParser {
         "lambda","yield","export","package","interface","type","protocol","where","when","then","fi","done","esac"
     ]
 
-    static func highlighted(_ code: String, language: String) -> AttributedString {
+    static func highlighted(_ code: String, language: String, fontSize: CGFloat = 13) -> AttributedString {
         let base = NSMutableAttributedString(string: code, attributes: [
             .foregroundColor: UIColor(red: 0.86, green: 0.92, blue: 1.0, alpha: 1.0),
-            .font: UIFont.monospacedSystemFont(ofSize: 13, weight: .regular)
+            .font: UIFont.monospacedSystemFont(ofSize: fontSize, weight: .regular)
         ])
         guard code.count <= 12000 else { return AttributedString(base) }
         let full = NSRange(location: 0, length: base.length)
@@ -148,6 +148,7 @@ enum RichMarkdownParser {
 }
 
 struct CodeBlockView: View {
+    @AppStorage("chdv.fontScale") private var fontScale: Double = 1.0
     let code: String
     var language: String = ""
     @State private var copied = false
@@ -176,7 +177,7 @@ struct CodeBlockView: View {
             .padding(.horizontal, 10).padding(.top, 7).padding(.bottom, 2)
 
             ScrollView(.horizontal, showsIndicators: false) {
-                Text(RichMarkdownParser.highlighted(code, language: language))
+                Text(RichMarkdownParser.highlighted(code, language: language, fontSize: 12.5 * fontScale))
                     .textSelection(.enabled)
                     .padding(.horizontal, 10)
                     .padding(.bottom, 10)
@@ -189,6 +190,7 @@ struct CodeBlockView: View {
 }
 
 struct MarkdownTableView: View {
+    @AppStorage("chdv.fontScale") private var fontScale: Double = 1.0
     let headers: [String]
     let rows: [[String]]
 
@@ -209,7 +211,7 @@ struct MarkdownTableView: View {
                         ForEach(Array(headers.enumerated()), id: \.offset) { cIdx, _ in
                             let cell = row.indices.contains(cIdx) ? row[cIdx] : ""
                             Text(RichMarkdownParser.inlineAttributed(cell))
-                                .font(.caption)
+                                .font(.system(size: 12 * fontScale))
                                 .frame(minWidth: 70, alignment: .leading)
                                 .padding(.horizontal, 8).padding(.vertical, 5)
                         }
@@ -225,6 +227,7 @@ struct MarkdownTableView: View {
 }
 
 struct MarkdownTextView: View {
+    @AppStorage("chdv.fontScale") private var fontScale: Double = 1.0
     let text: String
 
     var body: some View {
@@ -235,7 +238,7 @@ struct MarkdownTextView: View {
                     CodeBlockView(code: body, language: lang)
                 case .heading(let level, let t):
                     Text(RichMarkdownParser.inlineAttributed(t))
-                        .font(level <= 1 ? .title3.weight(.bold) : (level == 2 ? .headline.weight(.bold) : .subheadline.weight(.semibold)))
+                        .font(.system(size: (level <= 1 ? 21 : (level == 2 ? 18 : 16)) * fontScale, weight: .bold))
                         .foregroundStyle(.primary)
                         .textSelection(.enabled)
                         .padding(.top, level <= 2 ? 4 : 1)
@@ -256,7 +259,7 @@ struct MarkdownTextView: View {
                     }
                 case .paragraph(let t):
                     Text(RichMarkdownParser.inlineAttributed(t))
-                        .font(.body)
+                        .font(.system(size: 16 * fontScale))
                         .foregroundStyle(.primary)
                         .textSelection(.enabled)
                         .tint(Brand.cyan)

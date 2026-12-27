@@ -31,6 +31,7 @@ enum ChatCache {
             case .reasoning: d["type"] = "reasoning"
             case .tool:
                 d["type"] = "tool_call"
+                if !it.mediaRefs.isEmpty { d["media"] = it.mediaRefs.map { ["kind": $0.isImage ? "image" : "file", "file_id": $0.fileId, "name": $0.name] } }
                 if !it.inputText.isEmpty { d["input"] = it.inputText }
             case .notice: d["type"] = "notification"; d["title"] = it.text; d["body"] = ""
             }

@@ -16,6 +16,7 @@ final class AppState: ObservableObject {
     @Published var lockDelaySeconds: Int { didSet { defaults.set(lockDelaySeconds, forKey: "chdv.lockDelay") } }
     @Published var themeMode: String { didSet { defaults.set(themeMode, forKey: "chdv.theme") } }
     @Published var fontSizeChoice: String { didSet { defaults.set(fontSizeChoice, forKey: "chdv.fontSize") } }
+    @Published var fontScale: Double { didSet { defaults.set(fontScale, forKey: "chdv.fontScale") } }
     @Published var localNotifyEnabled: Bool { didSet { defaults.set(localNotifyEnabled, forKey: "chdv.localNotify"); LocalNotifier.enabled = localNotifyEnabled; if localNotifyEnabled { LocalNotifier.requestAuthIfNeeded() } } }
     @Published var maxNotifyEnabled: Bool { didSet { defaults.set(maxNotifyEnabled, forKey: "chdv.maxNotify"); applyMaxNotifyFlag() } }
     @Published var workspaceRoot: String { didSet { defaults.set(workspaceRoot, forKey: "chdv.workspaceRoot") } }
@@ -102,6 +103,7 @@ final class AppState: ObservableObject {
         lockDelaySeconds = defaults.object(forKey: "chdv.lockDelay") as? Int ?? 0
         themeMode = defaults.string(forKey: "chdv.theme") ?? "dark"
         fontSizeChoice = defaults.string(forKey: "chdv.fontSize") ?? "medium"
+        fontScale = defaults.object(forKey: "chdv.fontScale") as? Double ?? 1.0
         let localNotifyDefault = defaults.object(forKey: "chdv.localNotify") as? Bool ?? true
         localNotifyEnabled = localNotifyDefault
         LocalNotifier.enabled = localNotifyDefault

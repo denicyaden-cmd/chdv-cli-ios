@@ -27,7 +27,6 @@ struct CHDVApp: App {
             }
             .id(app.language)
             .environmentObject(app)
-            .environment(\.dynamicTypeSize, app.dynamicTypeSize)
             .preferredColorScheme(app.colorScheme)
             .task {
                 if app.phase == .boot {

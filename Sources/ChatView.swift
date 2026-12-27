@@ -112,9 +112,14 @@ struct ChatView: View {
                             }
                             .padding(.top, 60)
                         }
-                        ForEach(vm.items) { item in
-                            ChatItemRow(item: item, sessionId: vm.sessionId, api: app.api, workspaceRoot: vm.workspaceRoot, onUserAction: handleUserAction)
-                                .id(item.id)
+                        ForEach(vm.entries) { entry in
+                            if let single = entry.single {
+                                ChatItemRow(item: single, sessionId: vm.sessionId, api: app.api, workspaceRoot: vm.workspaceRoot, onUserAction: handleUserAction)
+                                    .id(entry.id)
+                            } else {
+                                ToolGroupView(entry: entry, sessionId: vm.sessionId, api: app.api)
+                                    .id(entry.id)
+                            }
                         }
                         Color.clear.frame(height: 4).id("bottom")
                     }

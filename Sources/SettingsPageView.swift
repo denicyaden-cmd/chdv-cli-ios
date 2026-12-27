@@ -136,10 +136,21 @@ struct SettingsPageView: View {
                     Text(tr("Светлая", "Light")).tag("light")
                     Text(tr("Системная", "System")).tag("system")
                 }
-                Picker(tr("Размер шрифта в чате", "Chat font size"), selection: $app.fontSizeChoice) {
-                    Text(tr("Компактный", "Compact")).tag("small")
-                    Text(tr("Обычный", "Regular")).tag("medium")
-                    Text(tr("Крупный", "Large")).tag("large")
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text(tr("Размер шрифта в чате", "Chat font size"))
+                        Spacer()
+                        Text("\(Int(app.fontScale * 100))%").foregroundStyle(.secondary)
+                    }
+                    Slider(value: $app.fontScale, in: 0.8...1.5, step: 0.05)
+                }
+                HStack(spacing: 10) {
+                    ForEach([0.85, 1.0, 1.15, 1.3], id: \.self) { v in
+                        Button("\(Int(v * 100))%") { app.fontScale = v }
+                            .font(.caption)
+                            .buttonStyle(.bordered)
+                            .tint(abs(app.fontScale - v) < 0.01 ? Brand.mint : Color.gray)
+                    }
                 }
             }
 

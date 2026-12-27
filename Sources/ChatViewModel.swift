@@ -17,6 +17,7 @@ struct ChatItem: Identifiable {
     var attachments: [MediaRef] = []
     var localImages: [Data] = []
     var inputDict: [String: Any] = [:]
+    var mediaRefs: [MediaRef] = []
 
     var isRunning: Bool { status == "running" }
 
@@ -45,6 +46,10 @@ struct ChatItem: Identifiable {
             let out = json.s("output", default: err)
             var item = ChatItem(id: id, turnId: turnId, kind: .tool, text: "", output: out, inputText: json.s("input_text"), toolName: json.s("name", default: "Инструмент"), inputSummary: summarizeInput(json["input"]), status: status, isError: !err.isEmpty)
             item.inputDict = (json["input"] as? [String: Any]) ?? [:]
+            item.mediaRefs = json.arr("media").compactMap { m in
+                let fid = m.s("file_id")
+                return fid.isEmpty ? nil : MediaRef(fileId: fid, name: m.s("name", default: "Файл"), isImage: m.s("kind") == "image", size: 0)
+            }
             return item
         case "notification":
             let title = json.s("title")
@@ -96,6 +101,12 @@ struct ChatItem: Identifiable {
     }
 }
 
+struct ChatListEntry: Identifiable {
+    let id: String
+    let single: ChatItem?
+    let group: [ChatItem]
+}
+
 struct InteractionVM: Identifiable {
     let raw: [String: Any]
     var id: String { raw.s("interaction_id") }
@@ -115,6 +126,7 @@ final class ChatViewModel: NSObject, ObservableObject, URLSessionWebSocketDelega
     let api: APIClient
 
     @Published var items: [ChatItem] = []
+    @Published var entries: [ChatListEntry] = []
     @Published var pending: [InteractionVM] = []
     @Published var isRunning = false
     @Published var agentModel = ""
@@ -165,7 +177,7 @@ final class ChatViewModel: NSObject, ObservableObject, URLSessionWebSocketDelega
     func start() {
         if items.isEmpty {
             let cached = ChatCache.loadItems(sessionId: sessionId)
-            if !cached.isEmpty { items = cached }
+            if !cached.isEmpty { items = cached; entries = makeEntries(from: cached) }
         }
         guard wsTask == nil, !userStopped else { return }
         userStopped = false
@@ -512,6 +524,29 @@ final class ChatViewModel: NSObject, ObservableObject, URLSessionWebSocketDelega
         localPending.removeAll { seenUserTexts.contains($0.text) }
     }
 
+    private func makeEntries(from list: [ChatItem]) -> [ChatListEntry] {
+        var result: [ChatListEntry] = []
+        var i = 0
+        while i < list.count {
+            let first = list[i]
+            if first.kind == .tool || first.kind == .reasoning {
+                var run: [ChatItem] = []
+                let tid = first.turnId
+                while i < list.count, (list[i].kind == .tool || list[i].kind == .reasoning), list[i].turnId == tid {
+                    run.append(list[i])
+                    i += 1
+                }
+                if let f = run.first {
+                    result.append(ChatListEntry(id: "g-" + f.id, single: nil, group: run))
+                }
+            } else {
+                result.append(ChatListEntry(id: first.id, single: first, group: []))
+                i += 1
+            }
+        }
+        return result
+    }
+
     private func recomputeNow() {
         var out: [ChatItem] = []
         for tid in turnOrder {
@@ -522,6 +557,7 @@ final class ChatViewModel: NSObject, ObservableObject, URLSessionWebSocketDelega
         let presentIds = Set(itemMap.keys)
         for lp in localPending where !presentIds.contains(lp.id) { out.append(lp) }
         items = out
+        entries = makeEntries(from: out)
         if Date().timeIntervalSince(lastCacheSave) > 1.5 {
             lastCacheSave = Date()
             ChatCache.saveItems(out, sessionId: sessionId)
