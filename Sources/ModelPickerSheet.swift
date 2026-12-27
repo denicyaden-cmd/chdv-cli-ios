@@ -1,3 +1,4 @@
+import SwiftUI
 struct ModelPickerSheet: View {
     @EnvironmentObject var app: AppState
     @Environment(\.dismiss) private var dismiss

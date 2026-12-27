@@ -155,153 +155,191 @@ struct ChatView: View {
 
 }
 
-    private var midScreen: some View {
+    private var editDialogPresented: Binding<Bool> {
+        Binding<Bool>(get: { self.editCandidate != nil }, set: { (v: Bool) in if !v { self.editCandidate = nil } })
+    }
+
+    private var undoDialogPresented: Binding<Bool> {
+        Binding<Bool>(get: { self.undoCandidate != nil }, set: { (v: Bool) in if !v { self.undoCandidate = nil } })
+    }
+
+    private let chatFileTypes: [UTType] = [UTType.item]
+
+    private var chatMenu: some View {
+        Menu {
+            Button { showModels = true } label: { Label("Выбрать модель", systemImage: "sparkles") }
+            Button { showFileBrowser = true } label: { Label("Файлы проекта", systemImage: "folder") }
+            Button { showChanges = true } label: { Label("Изменения файлов (diff)", systemImage: "plus.forwardslash.minus") }
+            Button { showTasksAgents = true } label: { Label("План задач и подагенты", systemImage: "checklist") }
+            Button { showGit = true } label: { Label("Git и diff рабочей папки", systemImage: "arrow.triangle.branch") }
+            Button { showGoalTools = true } label: { Label("Цель, рой и инструменты", systemImage: "target") }
+            Divider()
+            ShareLink(item: vm.transcriptMarkdown()) {
+                Label("Поделиться чатом (текст)", systemImage: "square.and.arrow.up")
+            }
+            Button { exportMarkdown() } label: { Label("Экспорт в файл .md", systemImage: "doc.text") }
+            Button { exportPDF() } label: { Label("Экспорт в PDF", systemImage: "doc.richtext") }
+            Button {
+                UIPasteboard.general.string = vm.transcriptMarkdown()
+                vm.noticeText = "Переписка скопирована"
+            } label: {
+                Label("Копировать всю переписку", systemImage: "doc.on.doc")
+            }
+            Divider()
+            Button {
+                Task { if let sid = await vm.forkSession() { app.requestedSessionID = sid } }
+            } label: {
+                Label("Создать копию сессии (fork)", systemImage: "arrow.branch")
+            }
+            Button { Task { await vm.runSessionAction("continue") } } label: {
+                Label("Продолжить ответ", systemImage: "play.fill")
+            }
+            Button { confirmCompact = true } label: {
+                Label("Сжать контекст", systemImage: "arrow.down.right.and.arrow.up.left")
+            }
+            Divider()
+            Button { vm.reconnectNow() } label: { Label("Переподключиться", systemImage: "arrow.clockwise") }
+            Button { Task { await vm.refreshPending(); await vm.refreshPrompts() } } label: {
+                Label("Обновить разрешения и очередь", systemImage: "hand.raised")
+            }
+        } label: {
+            HStack(spacing: 8) {
+                if vm.isRunning { ProgressView().scaleEffect(0.7) }
+                Image(systemName: "ellipsis.circle")
+            }
+        }
+    }
+
+    private var navBaseScreen: some View {
         baseScreen
-        .navigationTitle(title)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                HStack(spacing: 12) {
-                    Button { showSettings = true } label: { Image(systemName: "gearshape") }
-                    Menu {
-                        Button { showModels = true } label: { Label("Выбрать модель", systemImage: "sparkles") }
-                        Button { showFileBrowser = true } label: { Label("Файлы проекта", systemImage: "folder") }
-                        Button { showChanges = true } label: { Label("Изменения файлов (diff)", systemImage: "plus.forwardslash.minus") }
-                        Button { showTasksAgents = true } label: { Label("План задач и подагенты", systemImage: "checklist") }
-                        Button { showGit = true } label: { Label("Git и diff рабочей папки", systemImage: "arrow.triangle.branch") }
-                        Button { showGoalTools = true } label: { Label("Цель, рой и инструменты", systemImage: "target") }
-                        Divider()
-                        ShareLink(item: vm.transcriptMarkdown()) {
-                            Label("Поделиться чатом (текст)", systemImage: "square.and.arrow.up")
-                        }
-                        Button { exportMarkdown() } label: { Label("Экспорт в файл .md", systemImage: "doc.text") }
-                        Button { exportPDF() } label: { Label("Экспорт в PDF", systemImage: "doc.richtext") }
-                        Button { UIPasteboard.general.string = vm.transcriptMarkdown(); vm.noticeText = "Переписка скопирована" } label: {
-                            Label("Копировать всю переписку", systemImage: "doc.on.doc")
-                        }
-                        Divider()
-                        Button { Task { if let sid = await vm.forkSession() { app.requestedSessionID = sid } } } label: {
-                            Label("Создать копию сессии (fork)", systemImage: "arrow.branch")
-                        }
-                        Button { Task { await vm.runSessionAction("continue") } } label: {
-                            Label("Продолжить ответ", systemImage: "play.fill")
-                        }
-                        Button { confirmCompact = true } label: {
-                            Label("Сжать контекст", systemImage: "arrow.down.right.and.arrow.up.left")
-                        }
-                        Divider()
-                        Button { vm.reconnectNow() } label: { Label("Переподключиться", systemImage: "arrow.clockwise") }
-                        Button { Task { await vm.refreshPending(); await vm.refreshPrompts() } } label: {
-                            Label("Обновить разрешения и очередь", systemImage: "hand.raised")
-                        }
-                    } label: {
-                        HStack(spacing: 8) {
-                            if vm.isRunning { ProgressView().scaleEffect(0.7) }
-                            Image(systemName: "ellipsis.circle")
-                        }
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    HStack(spacing: 12) {
+                        Button { showSettings = true } label: { Image(systemName: "gearshape") }
+                        chatMenu
                     }
                 }
             }
-        }
+    }
+
+    private var dialogs1: some View {
+        navBaseScreen
+            .confirmationDialog("Сжать контекст сессии?", isPresented: $confirmCompact) {
+                Button("Сжать контекст") { Task { await vm.runSessionAction("compact") } }
+                Button("Отмена", role: .cancel) {}
+            } message: {
+                Text("История будет свёрнута в краткое резюме для экономии контекста модели.")
+            }
+            .confirmationDialog("Что сделать с этим сообщением?", isPresented: editDialogPresented, titleVisibility: .visible) {
+                Button("Вставить в поле ввода") {
+                    if let c = editCandidate { draft = c.text }
+                    editCandidate = nil
+                }
+                Button("Откатить этот ход на сервере и изменить") {
+                    if let c = editCandidate {
+                        let text = c.text
+                        Task {
+                            await vm.undoTurn(c.turnId)
+                            draft = text
+                        }
+                    }
+                    editCandidate = nil
+                }
+                Button("Отмена", role: .cancel) { editCandidate = nil }
+            }
+            .confirmationDialog("Откатить этот ход?", isPresented: undoDialogPresented, titleVisibility: .visible) {
+                Button("Откатить ход", role: .destructive) {
+                    if let c = undoCandidate { Task { await vm.undoTurn(c.turnId) } }
+                    undoCandidate = nil
+                }
+                Button("Отмена", role: .cancel) { undoCandidate = nil }
+            } message: {
+                Text("Сервер удалит этот ход и последующие из истории сессии.")
+            }
+    }
+
+    private var sheets1: some View {
+        dialogs1
+            .sheet(isPresented: $showModels) { ModelPickerSheet().environmentObject(app) }
+            .sheet(isPresented: $showSettings) {
+                NavigationStack { SettingsPageView(showsClose: true).environmentObject(app) }
+            }
+            .sheet(isPresented: $showFileBrowser) {
+                NavigationStack {
+                    FileFolderView(api: app.api, sessionId: vm.sessionId,
+                                   workspaceRoot: vm.workspaceRoot.isEmpty ? app.workspaceRoot : vm.workspaceRoot, folderPath: ".")
+                }
+            }
+    }
+
+    private var sheets2: some View {
+        sheets1
+            .sheet(isPresented: $showChanges) {
+                TurnChangesSheet(api: app.api, sessionId: vm.sessionId, turnOptions: vm.recentTurnsForHistory())
+            }
+            .sheet(isPresented: $showTasksAgents) { TasksAndAgentsSheet(items: vm.items) }
+            .sheet(isPresented: $showGoalTools) { GoalAndToolsSheet(sessionId: vm.sessionId, api: app.api) }
+            .sheet(isPresented: $showGit) { GitProjectSheet(api: app.api, sessionId: vm.sessionId) }
+            .sheet(item: $shareBox) { box in ShareURLsView(urls: box.urls) }
+    }
+
+    private var life1: some View {
+        sheets2
+            .onAppear {
+                vm.sessionTitle = title
+                vm.onLocalNotify = { t, b in LocalNotifier.send(title: t, body: b) }
+                vm.start()
+                if let initDraft = app.takeInitialDraft(sessionId: vm.sessionId) {
+                    draft = initDraft.text
+                    if initDraft.autoSend {
+                        Task { try? await Task.sleep(nanoseconds: 400_000_000); await submitIfAuto(initDraft.text) }
+                    }
+                }
+            }
+            .onDisappear {
+                vm.stop()
+                dictation.stop()
+            }
+            .onChange(of: scenePhase) { _, newPhase in
+                if newPhase == .active {
+                    if vm.connState != .online { vm.reconnectNow() }
+                    pasteTick.toggle()
+                }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIPasteboard.changedNotification)) { _ in
+                pasteTick.toggle()
+            }
     }
 
     var body: some View {
-        midScreen
-        .confirmationDialog("Сжать контекст сессии?", isPresented: $confirmCompact) {
-            Button("Сжать контекст") { Task { await vm.runSessionAction("compact") } }
-            Button("Отмена", role: .cancel) {}
-        } message: {
-            Text("История будет свёрнута в краткое резюме для экономии контекста модели.")
-        }
-        .confirmationDialog("Что сделать с этим сообщением?", isPresented: Binding(get: { editCandidate != nil }, set: { if !$0 { editCandidate = nil } }), titleVisibility: .visible) {
-            Button("Вставить в поле ввода") {
-                if let c = editCandidate { draft = c.text }
-                editCandidate = nil
-            }
-            Button("Откатить этот ход на сервере и изменить") {
-                if let c = editCandidate {
-                    let text = c.text
-                    Task {
-                        await vm.undoTurn(c.turnId)
-                        draft = text
-                    }
-                }
-                editCandidate = nil
-            }
-            Button("Отмена", role: .cancel) { editCandidate = nil }
-        }
-        .confirmationDialog("Откатить этот ход?", isPresented: Binding(get: { undoCandidate != nil }, set: { if !$0 { undoCandidate = nil } }), titleVisibility: .visible) {
-            Button("Откатить ход", role: .destructive) {
-                if let c = undoCandidate { Task { await vm.undoTurn(c.turnId) } }
-                undoCandidate = nil
-            }
-            Button("Отмена", role: .cancel) { undoCandidate = nil }
-        } message: {
-            Text("Сервер удалит этот ход и последующие из истории сессии.")
-        }
-        .sheet(isPresented: $showModels) { ModelPickerSheet().environmentObject(app) }
-        .sheet(isPresented: $showSettings) { NavigationStack { SettingsPageView(showsClose: true).environmentObject(app) } }
-        .sheet(isPresented: $showFileBrowser) {
-            NavigationStack {
-                FileFolderView(api: app.api, sessionId: vm.sessionId,
-                               workspaceRoot: vm.workspaceRoot.isEmpty ? app.workspaceRoot : vm.workspaceRoot, folderPath: ".")
-            }
-        }
-        .sheet(isPresented: $showChanges) {
-            TurnChangesSheet(api: app.api, sessionId: vm.sessionId, turnOptions: vm.recentTurnsForHistory())
-        }
-        .sheet(isPresented: $showTasksAgents) { TasksAndAgentsSheet(items: vm.items) }
-        .sheet(isPresented: $showGoalTools) { GoalAndToolsSheet(sessionId: vm.sessionId, api: app.api) }
-        .sheet(isPresented: $showGit) { GitProjectSheet(api: app.api, sessionId: vm.sessionId) }
-        .sheet(item: $shareBox) { box in ShareURLsView(urls: box.urls) }
-        .onAppear {
-            vm.sessionTitle = title
-            vm.onLocalNotify = { t, b in LocalNotifier.send(title: t, body: b) }
-            vm.start()
-            if let initDraft = app.takeInitialDraft(sessionId: vm.sessionId) {
-                draft = initDraft.text
-                if initDraft.autoSend {
-                    Task { try? await Task.sleep(nanoseconds: 400_000_000); await submitIfAuto(initDraft.text) }
+        life1
+            .onChange(of: photoItems) { _, items in
+                guard !items.isEmpty else { return }
+                Task { @MainActor in
+                    for it in items { await handlePhoto(it) }
+                    photoItems = []
                 }
             }
-        }
-        .onDisappear { vm.stop(); dictation.stop() }
-        .onChange(of: scenePhase) { _, newPhase in
-            if newPhase == .active {
-                if vm.connState != .online { vm.reconnectNow() }
-                pasteTick.toggle()
+            .onChange(of: dictation.transcript) { _, t in
+                if dictation.isRecording || !t.isEmpty {
+                    let prefix = draftBeforeDictation.trimmingCharacters(in: .whitespacesAndNewlines)
+                    draft = prefix.isEmpty ? t : prefix + " " + t
+                }
             }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: UIPasteboard.changedNotification)) { _ in
-            pasteTick.toggle()
-        }
-        .onChange(of: photoItems) { _, items in
-            guard !items.isEmpty else { return }
-            Task { @MainActor in
-                for it in items { await handlePhoto(it) }
-                photoItems = []
+            .onChange(of: dictation.errorText) { _, e in
+                if let e, !e.isEmpty { vm.errorText = e }
             }
-        }
-        .onChange(of: dictation.transcript) { _, t in
-            if dictation.isRecording || !t.isEmpty {
-                let prefix = draftBeforeDictation.trimmingCharacters(in: .whitespacesAndNewlines)
-                draft = prefix.isEmpty ? t : prefix + " " + t
+            .fileImporter(isPresented: $showFileImporter, allowedContentTypes: chatFileTypes, allowsMultipleSelection: true) { result in
+                switch result {
+                case .success(let urls):
+                    Task { @MainActor in for u in urls { await handleFile(u) } }
+                case .failure(let err):
+                    vm.errorText = "Файл не выбран: \(err.localizedDescription)"
+                }
             }
-        }
-        .onChange(of: dictation.errorText) { _, e in
-            if let e, !e.isEmpty { vm.errorText = e }
-        }
-        .fileImporter(isPresented: $showFileImporter, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
-            switch result {
-            case .success(let urls):
-                Task { @MainActor in for u in urls { await handleFile(u) } }
-            case .failure(let err):
-                vm.errorText = "Файл не выбран: \(err.localizedDescription)"
-            }
-        }
-
     }
-
 
     private func handleUserAction(_ action: String, item: ChatItem) {
         switch action {
