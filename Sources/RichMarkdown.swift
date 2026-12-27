@@ -107,8 +107,8 @@ enum RichMarkdownParser {
         let mutable = NSMutableAttributedString(attributedString: base)
         let a = AttributedString(base)
         for run in a.runs {
-            guard let r = Range(run.range, in: base) else { continue }
-            let nsr = NSRange(r, in: text)
+            let nsr = NSRange(run.range, in: a)
+            guard nsr.length > 0, NSMaxRange(nsr) <= mutable.length else { continue }
             if run.inlinePresentationIntent?.contains(.code) == true {
                 mutable.addAttribute(.backgroundColor, value: UIColor.secondarySystemFill, range: nsr)
                 mutable.addAttribute(.foregroundColor, value: UIColor.label, range: nsr)
