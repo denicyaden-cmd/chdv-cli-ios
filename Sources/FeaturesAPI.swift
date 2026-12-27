@@ -196,10 +196,6 @@ extension APIClient {
         return "Пустой ответ"
     }
 
-    func managedUsage() async throws -> [String: Any] {
-        try await request(path: "/oauth/usage", timeout: 40)
-    }
-
     func sessionMediaData(sessionId: String, fileId: String) async throws -> (Data, String) {
         if !sessionId.isEmpty {
             if let res = try? await downloadData(path: "/sessions/\(sessionId)/media/\(fileId)") {

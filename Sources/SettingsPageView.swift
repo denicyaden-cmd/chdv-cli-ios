@@ -19,42 +19,6 @@ struct SettingsPageView: View {
     @State private var confirmLogout = false
     @State private var diagCopied = false
     @State private var showDiagPreview = false
-    @State private var usageLoading = false
-    @State private var usageItems: [(String, Double, String)] = []
-    @State private var usageExtra = ""
-    @State private var usageMessage = ""
-
-    private func loadUsage() async {
-        usageLoading = true
-        defer { usageLoading = false }
-        do {
-            let d = try await app.api.managedUsage()
-            guard d.s("kind") == "ok" else {
-                usageItems = []
-                usageMessage = d.s("message", default: "Квота недоступна для текущего способа подключения модели.")
-                return
-            }
-            let q = d.dict("quota")
-            let u = q.dict("usages")
-            var rows: [(String, Double, String)] = []
-            for (key, label) in [("limit5h", "Лимит 5 часов"), ("limit7d", "Лимит 7 дней"), ("monthTotal", "Месяц: всего"), ("monthCode", "Месяц: код")] {
-                if let entry = u[key] as? [String: Any] {
-                    let ratio = (entry["usedRatio"] as? NSNumber)?.doubleValue ?? (entry["usedRatio"] as? Double ?? 0)
-                    let reset = entry.s("resetAt")
-                    rows.append((label, ratio, reset))
-                }
-            }
-            usageItems = rows
-            if let extra = q["extraUsage"] as? [String: Any] {
-                let bal = Double(extra["balanceCents"] as? Int ?? 0) / 100.0
-                usageExtra = "Доп. баланс: \(String(format: "%.2f", bal)) \(extra.s("currency"))"
-            } else { usageExtra = "" }
-            usageMessage = rows.isEmpty ? "Данные квоты пусты или провайдер API-ключа не возвращает квоты Moonshot OAuth." : ""
-        } catch {
-            usageMessage = "Не удалось получить квоту: \(error.localizedDescription)"
-        }
-    }
-
     var showsClose = false
 
     var body: some View {
@@ -64,24 +28,6 @@ struct SettingsPageView: View {
                     Text("Русский").tag("ru")
                     Text("English").tag("en")
                 }
-            }
-
-            Section(header: Text("Аккаунт и лимиты модели"), footer: Text("Показывает квоту управляемого аккаунта Moonshot (OAuth), если она используется на сервере. При работе через API-ключ провайдера внешние квоты могут не отдаваться.")) {
-                if usageLoading { HStack { Text("Загрузка лимитов…"); Spacer(); ProgressView().scaleEffect(0.8) } }
-                ForEach(Array(usageItems.enumerated()), id: \.offset) { _, row in
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack {
-                            Text(row.0).font(.subheadline)
-                            Spacer()
-                            Text("\(Int(row.1 * 100))% использовано").font(.caption).foregroundStyle(row.1 > 0.85 ? Color.red : Color.secondary)
-                        }
-                        ProgressView(value: min(1.0, max(0.0, row.1))).tint(row.1 > 0.85 ? Color.red : Brand.mint)
-                        if !row.2.isEmpty { Text("Сброс: \(row.2)").font(.caption2).foregroundStyle(.secondary) }
-                    }
-                }
-                if !usageExtra.isEmpty { Text(usageExtra).font(.caption) }
-                if !usageMessage.isEmpty { Text(usageMessage).font(.caption2).foregroundStyle(.secondary) }
-                Button("Обновить лимиты") { Task { await loadUsage() } }.font(.caption)
             }
 
             Section(header: Text(tr("Подключение к серверу", "Server connection"))) {
@@ -262,7 +208,6 @@ struct SettingsPageView: View {
             serverURL = app.api.baseURLString
             if app.workspaces.isEmpty { app.loadWorkspaces() }
             if app.models.isEmpty { app.loadModels() }
-            if usageItems.isEmpty && !usageLoading { Task { await loadUsage() } }
         }
         .confirmationDialog("Выйти из аккаунта?", isPresented: $confirmLogout) {
             Button("Выйти", role: .destructive) { app.signOut() }
