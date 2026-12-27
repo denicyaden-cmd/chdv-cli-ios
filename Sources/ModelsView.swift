@@ -445,12 +445,56 @@ struct ModelsTabView: View {
         .frame(maxWidth: .infinity)
     }
 
+    private func headerSubtitle() -> String {
+        let base = "\(app.models.count) моделей"
+        if isRefreshing { return base + " · обновляю…" }
+        if let lastUpdated { return base + " · обновлено в " + lastUpdated.formatted(date: .omitted, time: .shortened) }
+        return base + " · готово"
+    }
+
+    private var customHeader: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .center) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Модели").font(.system(size: 34, weight: .bold)).foregroundStyle(.primary)
+                    Text(headerSubtitle()).font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button {
+                    Task { await refresh() }
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.headline)
+                        .foregroundStyle(Brand.accent)
+                        .rotationEffect(.degrees(isRefreshing ? 360 : 0))
+                        .animation(isRefreshing ? Animation.linear(duration: 1).repeatForever(autoreverses: false) : Animation.easeOut(duration: 0.2), value: isRefreshing)
+                        .frame(width: 42, height: 42)
+                        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Brand.card))
+                }
+                .buttonStyle(.plain).disabled(isRefreshing)
+            }
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass").font(.subheadline).foregroundStyle(.secondary)
+                TextField("Найти модель, ID или провайдера", text: $search)
+                    .foregroundStyle(.primary).tint(Brand.accent)
+                    .autocorrectionDisabled().textInputAutocapitalization(.never)
+                if !search.isEmpty {
+                    Button { search = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }.buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 12).padding(.vertical, 11)
+            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Brand.card))
+        }
+        .padding(.top, 4)
+    }
+
     var body: some View {
         NavigationStack {
             ZStack {
                 Color(hex: Brand.palette.bg).ignoresSafeArea()
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 14) {
+                        customHeader.padding(.horizontal, 16)
                         heroCard.padding(.horizontal, 16)
                         serverDefaultRow.padding(.horizontal, 16)
                         balanceCard.padding(.horizontal, 16)
@@ -469,22 +513,7 @@ struct ModelsTabView: View {
                     .padding(.top, 4)
                 }
             }
-            .navigationTitle("Модели")
-            .navigationBarTitleDisplayMode(.large)
-            .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: "Найти модель или провайдера")
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        Task { await refresh() }
-                    } label: {
-                        Image(systemName: "arrow.clockwise")
-                            .rotationEffect(.degrees(isRefreshing ? 360 : 0))
-                            .foregroundStyle(Brand.accent)
-                    }
-                    .disabled(isRefreshing)
-                    .accessibilityLabel("Обновить модели")
-                }
-            }
+            .toolbar(.hidden, for: .navigationBar)
             .overlay(alignment: .bottom) {
                 if let toast {
                     Text(toast)

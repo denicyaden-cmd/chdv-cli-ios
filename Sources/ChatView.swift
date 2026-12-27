@@ -57,6 +57,10 @@ struct ChatView: View {
     @State private var showBashSheet = false
     @State private var showNewTaskFromChat = false
     @State private var showReview = false
+    @State private var showContextSheet = false
+    @State private var showVoiceNote = false
+    @State private var showWebPreview = false
+    @State private var showStudio = false
     @State private var mentionItems: [(path: String, name: String, isDir: Bool)] = []
     @State private var mentionQuery: String? = nil
     @State private var mentionTask: Task<Void, Never>? = nil
@@ -386,6 +390,23 @@ struct ChatView: View {
             .sheet(isPresented: $showGoalTools) { GoalAndToolsSheet(sessionId: vm.sessionId, api: app.api) }
             .sheet(isPresented: $showGit) { GitProjectSheet(api: app.api, sessionId: vm.sessionId) }
             .sheet(item: $shareBox) { box in ShareURLsView(urls: box.urls) }
+            .sheet(isPresented: $showContextSheet) {
+                ContextHealthSheet(sessionId: vm.sessionId, api: app.api,
+                                   workspaceRoot: vm.workspaceRoot.isEmpty ? app.workspaceRoot : vm.workspaceRoot,
+                                   model: app.selectedModel.isEmpty ? vm.agentModel : app.selectedModel,
+                                   permissionMode: app.permissionMode, thinking: app.thinkingLevel,
+                                   handoffText: makeHandoffText(), onNewSession: { sid in app.requestedSessionID = sid })
+                    .environmentObject(app)
+            }
+            .sheet(isPresented: $showVoiceNote) {
+                VoiceNoteSheet(onResult: { text, sendNow in handleVoiceResult(text, sendNow: sendNow) }).environmentObject(app)
+            }
+            .sheet(isPresented: $showWebPreview) {
+                WebPreviewSheet(onScreenshot: { data in handlePreviewShot(data) })
+            }
+            .sheet(isPresented: $showStudio) {
+                AIShopStudioSheet().environmentObject(app)
+            }
     }
 
     private var life1: some View {
@@ -502,7 +523,14 @@ struct ChatView: View {
             }
             if vm.contextMax > 0 {
                 let pct = Int(Double(vm.contextTokens) / Double(max(1, vm.contextMax)) * 100)
-                Text("Контекст \(pct)%").font(.caption2).foregroundStyle(.secondary)
+                Button { showContextSheet = true } label: {
+                    HStack(spacing: 2) {
+                        Text("Контекст \(pct)%")
+                        Image(systemName: "chevron.right").font(.system(size: 8, weight: .bold))
+                    }
+                    .font(.caption2.weight(.medium)).foregroundStyle(Brand.accent)
+                }
+                .buttonStyle(.plain)
             }
         }
         .padding(.horizontal, 14).padding(.vertical, 4)
@@ -511,6 +539,46 @@ struct ChatView: View {
 
     private var canSend: Bool {
         !hasPendingUploads && (!draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty)
+    }
+
+    private func handlePreviewShot(_ data: Data) {
+        Task { await uploadBytes(data, name: "preview-\(Int(Date().timeIntervalSince1970)).jpg", mime: "image/jpeg") }
+    }
+
+    private func handleVoiceResult(_ text: String, sendNow: Bool) {
+        if sendNow {
+            draft = ""
+            inputFocused = false
+            requestScrollToBottom()
+            Task {
+                await vm.send(text: text, model: app.selectedModel, permissionMode: app.permissionMode, planMode: app.planMode, thinking: app.thinkingLevel, attachments: [], maxNotify: app.maxNotifyEnabled, steer: vm.isRunning)
+            }
+        } else {
+            draft = text
+            inputFocused = true
+        }
+    }
+
+    private func makeHandoffText() -> String {
+        var lines: [String] = []
+        let root = vm.workspaceRoot.isEmpty ? app.workspaceRoot : vm.workspaceRoot
+        lines.append("Рабочая папка проекта: \(root)")
+        for item in vm.items.suffix(50) {
+            let t = item.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if item.kind == .user && !t.isEmpty { lines.append("Запрос пользователя: \(String(t.prefix(700)))") }
+        }
+        var files: [String] = []
+        for item in vm.items where item.kind == .tool {
+            let n = item.toolName.lowercased()
+            if n.contains("edit") || n.contains("write") {
+                if let p = (item.inputDict["path"] as? String ?? item.inputDict["file_path"] as? String), !p.isEmpty && !files.contains(p) { files.append(p) }
+            }
+        }
+        if !files.isEmpty { lines.append("Изменённые за сессию файлы: " + files.suffix(25).joined(separator: ", ")) }
+        if let lastA = vm.items.reversed().first(where: { $0.kind == .assistant && !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) {
+            lines.append("Последний ответ агента:\n" + String(lastA.text.prefix(2400)))
+        }
+        return String(lines.joined(separator: "\n\n").prefix(6500))
     }
 
     private func requestScrollToBottom() {
@@ -711,6 +779,10 @@ struct ChatView: View {
                             vm.promptExtras.swarmMode.toggle()
                             vm.promptExtras.save(sessionId: vm.sessionId)
                         } label: { Label(vm.promptExtras.swarmMode ? tr("Выключить рой", "Turn swarm off") : tr("Рой субагентов", "Swarm mode"), systemImage: "point.3.connected.trianglepath.dotted") }
+                        Divider()
+                        Button { showVoiceNote = true } label: { Label("Голосовая заметка (расшифровка)", systemImage: "waveform.circle") }
+                        Button { showWebPreview = true } label: { Label("Превью сайта + скриншот", systemImage: "safari") }
+                        Button { showStudio = true } label: { Label("AI-студия (картинка / видео)", systemImage: "photo.artframe") }
                     } label: {
                         Image(systemName: "plus")
                             .font(.system(size: 20, weight: .regular))

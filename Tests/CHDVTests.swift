@@ -62,4 +62,14 @@ final class CHDVCoreTests: XCTestCase {
         XCTAssertTrue(ModelCatalogLogic.compactTokens(1_110_448_701).hasSuffix("млрд"))
         XCTAssertTrue(ModelCatalogLogic.compactTokens(54_841_493).contains("млн"))
     }
+
+    func testQuickTemplatesAndContextLabels() {
+        let list = [QuickTaskTemplate(title: "Проверка", prompt: "Проверь диски", folder: "/home/denya")]
+        let enc = FeatureLogic.encodeTemplates(list)
+        let dec = FeatureLogic.decodeTemplates(enc)
+        XCTAssertEqual(dec.count, 1)
+        XCTAssertEqual(dec.first?.title, "Проверка")
+        XCTAssertEqual(FeatureLogic.contextGroupLabel("tool"), "Вывод команд и файлов")
+        XCTAssertTrue(FeatureLogic.decodeTemplates("bad-json").count >= 3)
+    }
 }

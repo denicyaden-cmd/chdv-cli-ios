@@ -60,6 +60,7 @@ struct TasksCenterView: View {
     @State private var path = NavigationPath()
     @State private var creating = false
     @State private var showNewTask = false
+    @State private var showSigning = false
 
     init(api: APIClient) {
         _store = StateObject(wrappedValue: TasksCenterStore(api: api))
@@ -73,6 +74,25 @@ struct TasksCenterView: View {
                         statCard(title: tr("Ждут решения", "Need answer"), value: store.waitingCount, color: Color.orange)
                         statCard(title: tr("Работают сейчас", "Running"), value: store.runningCount, color: Brand.accent)
                     }
+
+                    ServerHealthCard(api: app.api)
+
+                    QuickTemplatesSection()
+                        .environmentObject(app)
+
+                    Button { showSigning = true } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: "iphone.badge.play").font(.title3).foregroundStyle(Brand.accent)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Подпись iPhone и авто-установка").font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
+                                Text("Сроки 7-дневных профилей, очередь и авто-установка по Wi-Fi").font(.caption2).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
+                        }
+                        .padding(14).background(Color(UIColor.secondarySystemBackground)).clipShape(RoundedRectangle(cornerRadius: 16))
+                    }
+                    .buttonStyle(.plain)
 
                     if !store.errorText.isEmpty {
                         Text(store.errorText).font(.caption).foregroundStyle(.red)
@@ -166,6 +186,7 @@ struct TasksCenterView: View {
                     .environmentObject(app)
             }
             .sheet(isPresented: $showNewTask) { NewTaskSheet(onCreated: { sid in app.requestedSessionID = sid }).environmentObject(app) }
+            .sheet(isPresented: $showSigning) { NavigationStack { SigningStatusView().environmentObject(app) } }
         .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button { showNewTask = true } label: {

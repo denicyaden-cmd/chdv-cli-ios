@@ -1,5 +1,51 @@
 import Foundation
 
+
+struct HealthDisk: Identifiable, Hashable {
+    var id: String { path }
+    let path: String
+    let label: String
+    let totalGB: Double
+    let freeGB: Double
+    let usedPct: Int
+}
+
+struct HealthService: Identifiable, Hashable {
+    var id: String { name }
+    let name: String
+    let active: Bool
+    let status: String
+}
+
+struct ServerHealthSummary {
+    let load: [Double]
+    let cores: Int
+    let memTotalMB: Int
+    let memAvailMB: Int
+    let swapTotalMB: Int
+    let swapFreeMB: Int
+    let uptimeSec: Int
+    let disks: [HealthDisk]
+    let services: [HealthService]
+}
+
+struct IOSSignAppRow: Identifiable, Hashable {
+    var id: String { name }
+    let name: String
+    let version: String
+    let build: String
+    let until: String
+    let daysLeft: Double
+}
+
+struct IOSSigningSummary {
+    let awake: Bool
+    let apps: [IOSSignAppRow]
+    let autoEnabled: Bool
+    let autoLastResult: String
+    let autoQueue: [String]
+}
+
 struct ProviderModelSpend: Identifiable, Hashable {
     var id: String { model }
     let model: String
@@ -67,17 +113,19 @@ extension APIClient {
         return (d.s("state", default: "none"), runs)
     }
 
+    static func defaultEnvCwd(_ envId: String) -> String {
+        if envId == "laptop" { return "/home/den-nout" }
+        if envId == "vps" { return "/root" }
+        return "/home/denya"
+    }
+
     func createSessionExtended(workspaceRoot: String, environmentId: String = "", environmentCwd: String = "") async throws -> String {
         var body: [String: Any] = ["metadata": ["client": "chdv-ios"]]
+        body["workspace_root"] = workspaceRoot.isEmpty ? "/home/denya" : workspaceRoot
         if !environmentId.isEmpty && environmentId != "local" {
             body["environment_id"] = environmentId
-            if !environmentCwd.trimmingCharacters(in: .whitespaces).isEmpty {
-                body["environment_cwd"] = environmentCwd.trimmingCharacters(in: .whitespaces)
-            } else if !workspaceRoot.isEmpty {
-                body["workspace_root"] = workspaceRoot
-            }
-        } else {
-            body["workspace_root"] = workspaceRoot.isEmpty ? "/home/denya" : workspaceRoot
+            let ec = environmentCwd.trimmingCharacters(in: .whitespaces)
+            body["environment_cwd"] = ec.isEmpty ? APIClient.defaultEnvCwd(environmentId) : ec
         }
         let d = try await request(path: "/sessions", method: "POST", body: body, timeout: 60)
         let sid = d.s("id")
@@ -124,5 +172,74 @@ extension APIClient {
             )
         }
         return ProviderBalancesSummary(updated: Date(timeIntervalSince1970: TimeInterval(d.i("updated") ?? 0)), total: d.i("total") ?? 0, spentToday: d.i("spent_today") ?? 0, providers: provs)
+    }
+
+    func serverHealth() async throws -> ServerHealthSummary {
+        let d = try await toolsRequest(path: "/server/health", method: "POST", body: [:])
+        let disks = d.arr("disks").map { HealthDisk(path: $0.s("path"), label: $0.s("label"), totalGB: ($0["total_gb"] as? NSNumber)?.doubleValue ?? 0, freeGB: ($0["free_gb"] as? NSNumber)?.doubleValue ?? 0, usedPct: $0.i("used_pct") ?? 0) }
+        let svcs = d.arr("services").map { HealthService(name: $0.s("name"), active: $0.b("active"), status: $0.s("status")) }
+        return ServerHealthSummary(load: (d["load"] as? [Double]) ?? (d["load"] as? [NSNumber])?.map { $0.doubleValue } ?? [],
+                                   cores: d.i("cores") ?? 4,
+                                   memTotalMB: d.i("mem_total_mb") ?? 0, memAvailMB: d.i("mem_avail_mb") ?? 0,
+                                   swapTotalMB: d.i("swap_total_mb") ?? 0, swapFreeMB: d.i("swap_free_mb") ?? 0,
+                                   uptimeSec: d.i("uptime_sec") ?? 0, disks: disks, services: svcs)
+    }
+
+    func aiGenerateImage(prompt: String, quality: String) async throws -> String {
+        let d = try await toolsRequest(path: "/ai/generate", method: "POST", body: ["kind": "image", "prompt": prompt, "quality": quality])
+        return d.s("id")
+    }
+
+    func aiGenerateVideo(prompt: String, model: String, duration: Int, aspect: String) async throws -> String {
+        let d = try await toolsRequest(path: "/ai/generate", method: "POST", body: ["kind": "video", "prompt": prompt, "model": model, "duration": duration, "aspect": aspect])
+        return d.s("id")
+    }
+
+    func uploadVoiceAudio(_ data: Data) async throws -> String {
+        let d = try await postRawTools(path: "/ai/transcribe", body: data, extHeader: "m4a")
+        return d.s("id")
+    }
+
+    func aiJobs() async throws -> [StudioJobVM] {
+        let d = try await toolsRequest(path: "/ai/jobs", method: "POST", body: [:])
+        return d.arr("jobs").map { j in
+            StudioJobVM(rawId: j.s("id"), kind: j.s("kind"), status: j.s("status"), prompt: j.s("prompt"),
+                        text: j.s("text"), error: j.s("error"), hasFile: j.b("has_file"), size: j.i("size") ?? 0)
+        }
+    }
+
+    func downloadStudioFile(id: String, ext: String) async throws -> Data {
+        try await downloadToolsFile(path: "/ai/file/\(id).\(ext)")
+    }
+
+    func aiSaveCloud(id: String, folder: String) async throws -> String {
+        let d = try await toolsRequest(path: "/ai/save-cloud", method: "POST", body: ["id": id, "folder": folder])
+        return d.s("cloud_path", default: folder)
+    }
+
+    func iosSigning() async throws -> IOSSigningSummary {
+        let d = try await toolsRequest(path: "/ios/signing", method: "POST", body: [:])
+        let apps = d.arr("apps").map { a in
+            let dl: Double
+            if let v = a["days_left"] as? NSNumber { dl = v.doubleValue } else { dl = -1 }
+            return IOSSignAppRow(name: a.s("name"), version: a.s("version"), build: a.s("build"), until: a.s("until"), daysLeft: dl)
+        }
+        let au = d.dict("auto")
+        return IOSSigningSummary(awake: d.b("awake"), apps: apps, autoEnabled: au.b("enabled"),
+                                 autoLastResult: au.s("last_result"), autoQueue: (au["queue"] as? [String]) ?? [])
+    }
+
+    func iosAutoToggle(_ enabled: Bool) async throws {
+        _ = try await toolsRequest(path: "/ios/auto-toggle", method: "POST", body: ["enabled": enabled])
+    }
+
+    func iosRefreshSign() async throws -> String {
+        let d = try await toolsRequest(path: "/ios/refresh-sign", method: "POST", body: [:])
+        return d.s("output", default: "Готово")
+    }
+
+    func iosInstallLatest() async throws -> String {
+        let d = try await toolsRequest(path: "/ios/install-latest", method: "POST", body: [:])
+        return d.s("queued", default: "поставлено в очередь")
     }
 }

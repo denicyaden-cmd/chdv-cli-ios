@@ -313,6 +313,33 @@ final class APIClient: @unchecked Sendable {
         return obj
     }
 
+    func postRawTools(path: String, body: Data, extHeader: String = "") async throws -> [String: Any] {
+        guard let url = URL(string: cleanBase + "/chdv-git-api" + path) else { throw ClientError(message: "Некорректный URL сервиса") }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 120
+        req.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+        if !extHeader.isEmpty { req.setValue(extHeader, forHTTPHeaderField: "X-Audio-Ext") }
+        req.httpBody = body
+        if !cookieHeader.isEmpty { req.setValue(cookieHeader, forHTTPHeaderField: "Cookie") }
+        let (data, http) = try await perform(req: req)
+        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw ClientError(message: "Сервис вернул не-JSON ответ (HTTP \(http.statusCode))")
+        }
+        if !(obj["ok"] as? Bool ?? false) { throw ClientError(message: obj.s("error", default: "Операция не выполнена")) }
+        return obj
+    }
+
+    func downloadToolsFile(path: String) async throws -> Data {
+        guard let url = URL(string: cleanBase + "/chdv-git-api" + path) else { throw ClientError(message: "Некорректный URL файла") }
+        var req = URLRequest(url: url)
+        req.timeoutInterval = 180
+        if !cookieHeader.isEmpty { req.setValue(cookieHeader, forHTTPHeaderField: "Cookie") }
+        let (data, http) = try await perform(req: req)
+        guard http.statusCode == 200, data.count > 100 else { throw ClientError(message: "Файл недоступен (HTTP \(http.statusCode))") }
+        return data
+    }
+
     func meta() async throws -> [String: Any] { try await request(path: "/meta", timeout: 20) }
 
     func sessions(archived: Bool = false) async throws -> [SessionVM] {

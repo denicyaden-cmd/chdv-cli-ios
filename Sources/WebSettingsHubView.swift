@@ -68,12 +68,12 @@ extension APIClient {
     }
 
     func hubTestHost(wire: [String: Any]) async throws -> (Bool, String) {
-        let d = try await request(path: "/hosts::test", method: "POST", body: wire, timeout: 90)
+        let d = try await request(path: "/hosts:test", method: "POST", body: wire, timeout: 90)
         return (d.b("connected"), d.s("connect_error"))
     }
 
     func hubConnectHost(id: String) async throws {
-        _ = try await request(path: "/hosts::connect", method: "POST", body: ["id": id], timeout: 90)
+        _ = try await request(path: "/hosts:connect", method: "POST", body: ["id": id], timeout: 90)
     }
 
     func hubProviderTypes() async -> [String: String] {

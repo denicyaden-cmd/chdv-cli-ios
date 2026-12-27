@@ -36,15 +36,18 @@ struct NewTaskSheet: View {
                         .autocorrectionDisabled().textInputAutocapitalization(.never).font(.caption)
                 }
 
-                Section(header: Text(tr("Среда выполнения", "Environment")), footer: Text("«Этот сервер» запускает сессию на домашнем сервере. Окружения SSH из настроек сервера позволяют запускать агента на удалённой машине — список берётся из живого окружения сервера.")) {
-                    Picker(tr("Среда", "Environment"), selection: $envId) {
-                        Text(tr("Этот сервер (локально)", "This server (local)")).tag("local")
-                        ForEach(envList.filter { $0.type != "local" && $0.id != "local" }, id: \.id) { e in
-                            Text("\(e.type.uppercased()): \(e.id)").tag(e.id)
-                        }
+                Section(header: Text("Где работает задача"), footer: Text("Сервер — домашний сервер (/home/denya). Ноутбук — твой Linux-ноутбук (папка /home/den-nout). VPS — внешний сервер reserv (папка /root, приложение chdv-cli уже установлено). Модель думает на основном сервере, а команды и файлы агента выполняются на выбранной машине.")) {
+                    Picker("Среда", selection: $envId) {
+                        Text("Сервер").tag("local")
+                        Text("Ноутбук").tag("laptop")
+                        Text("VPS").tag("vps")
+                    }
+                    .pickerStyle(.segmented)
+                    .onChange(of: envId) { _, newVal in
+                        envCwd = APIClient.defaultEnvCwd(newVal)
                     }
                     if !isLocalEnv {
-                        TextField(tr("Рабочая папка на удалённой машине (необязательно)", "Remote folder (optional)"), text: $envCwd)
+                        TextField("Рабочая папка на выбранной машине", text: $envCwd)
                             .autocorrectionDisabled().textInputAutocapitalization(.never).font(.caption)
                     }
                 }
@@ -87,6 +90,7 @@ struct NewTaskSheet: View {
                 if workspaceRoot.isEmpty {
                     workspaceRoot = app.workspaceRoot.isEmpty ? "/home/denya" : app.workspaceRoot
                 }
+                if envCwd.isEmpty { envCwd = APIClient.defaultEnvCwd(envId) }
                 if app.workspaces.isEmpty { app.loadWorkspaces() }
                 await loadEnvs()
             }
