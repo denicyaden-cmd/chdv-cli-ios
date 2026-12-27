@@ -148,11 +148,17 @@ struct VoiceNoteSheet: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 18) {
-                ZStack {
-                    Circle().fill(recording ? Color.red.opacity(0.2) : Brand.accent.opacity(0.15)).frame(width: 110, height: 110)
-                    Image(systemName: recording ? "waveform" : "mic.fill")
-                        .font(.system(size: 40)).foregroundStyle(recording ? Color.red : Brand.accent)
+                Button {
+                    if recording && !transcribing { stopRec() } else if !transcribing && resultText.isEmpty { startRec() }
+                } label: {
+                    ZStack {
+                        Circle().fill(recording ? Color.red.opacity(0.2) : Brand.accent.opacity(0.15)).frame(width: 110, height: 110)
+                        Image(systemName: recording ? "stop.circle.fill" : "mic.fill")
+                            .font(.system(size: 40)).foregroundStyle(recording ? Color.red : Brand.accent)
+                    }
                 }
+                .buttonStyle(.plain)
+                .disabled(transcribing)
                 Text(recording ? "Идёт запись: \(secondsCount) сек" : statusText)
                     .font(.subheadline.weight(.medium)).foregroundStyle(.primary).multilineTextAlignment(.center).padding(.horizontal, 16)
 
@@ -166,17 +172,17 @@ struct VoiceNoteSheet: View {
                         .padding(.horizontal, 16)
                     VStack(spacing: 10) {
                         Button { finish(sendNow: false) } label: {
-                            Text("Вставить в поле ввода чата").font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
+                            Text("Вставить в поле ввода (не отправлять)").font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
                                 .frame(maxWidth: .infinity).padding(.vertical, 12)
                                 .background(Color.secondary.opacity(0.15)).clipShape(RoundedRectangle(cornerRadius: 12))
                         }.buttonStyle(.plain)
                         Button { finish(sendNow: true) } label: {
-                            Text("Сразу отправить агенту").font(.subheadline.weight(.semibold)).foregroundStyle(.white)
+                            Text("Отправить в чат").font(.subheadline.weight(.semibold)).foregroundStyle(.white)
                                 .frame(maxWidth: .infinity).padding(.vertical, 12)
                                 .background(Brand.accent).clipShape(RoundedRectangle(cornerRadius: 12))
                         }.buttonStyle(.plain)
                     }.padding(.horizontal, 16)
-                } else if !recording && !transcribing {
+                } else if !transcribing {
                     Button { recording ? stopRec() : startRec() } label: {
                         Label(recording ? "Остановить и расшифровать" : "Начать запись", systemImage: recording ? "stop.circle.fill" : "record.circle")
                             .font(.headline).foregroundStyle(.white)
@@ -301,6 +307,7 @@ struct StudioJobVM: Identifiable, Hashable {
 }
 
 struct AIShopStudioSheet: View {
+    var onSendMedia: (Data, String, String, Bool) -> Void
     @EnvironmentObject var app: AppState
     @Environment(\.dismiss) var dismiss
     @State private var mode = "image"
@@ -317,6 +324,7 @@ struct AIShopStudioSheet: View {
     @State private var cloudSaved: [String: String] = [:]
     @State private var shareBox: StudioShareItem?
     @State private var players: [String: AVPlayer] = [:]
+    @State private var loadingImages: Set<String> = []
 
     var body: some View {
         NavigationStack {
@@ -401,6 +409,16 @@ struct AIShopStudioSheet: View {
                                         .font(.caption.weight(.semibold)).foregroundStyle(Brand.accent).disabled(cloudSaved[j.rawId] != nil)
                                 }
                                 if let cp = cloudSaved[j.rawId] { Text(cp).font(.caption2).foregroundStyle(Brand.accent) }
+                                HStack(spacing: 10) {
+                                    Button("В поле ввода") { Task { await sendMediaToChat(j, auto: false) } }
+                                        .font(.caption.weight(.semibold)).foregroundStyle(Brand.accent)
+                                        .padding(.horizontal, 12).padding(.vertical, 8)
+                                        .background(Brand.accent.opacity(0.14)).clipShape(Capsule())
+                                    Button("Отправить в чат") { Task { await sendMediaToChat(j, auto: true) } }
+                                        .font(.caption.weight(.semibold)).foregroundStyle(.white)
+                                        .padding(.horizontal, 12).padding(.vertical, 8)
+                                        .background(Brand.accent).clipShape(Capsule())
+                                }.buttonStyle(.plain).padding(.top, 2)
                             }
                         }
                         .padding(.vertical, 6)
@@ -448,7 +466,32 @@ struct AIShopStudioSheet: View {
     }
 
     private func refreshJobs() async {
-        if let list = try? await app.api.aiJobs(), list != jobs { jobs = list }
+        if let list = try? await app.api.aiJobs() {
+            if list != jobs { jobs = list }
+            for j in list where j.kind == "image" && j.status == "done" && j.hasFile {
+                if loadedImages[j.rawId] == nil && !loadingImages.contains(j.rawId) {
+                    loadingImages.insert(j.rawId)
+                    await loadImage(j.rawId)
+                    loadingImages.remove(j.rawId)
+                }
+            }
+        }
+    }
+
+    private func sendMediaToChat(_ j: StudioJobVM, auto: Bool) async {
+        let ext = j.kind == "video" ? "mp4" : "png"
+        let mime = j.kind == "video" ? "video/mp4" : "image/png"
+        message = "Загружаю файл для отправки в чат…"
+        guard let data = try? await app.api.downloadStudioFile(id: j.rawId, ext: ext) else {
+            message = "Не удалось загрузить файл — проверь, что нажал «Отправить в чат» на готовом файле."
+            return
+        }
+        message = ""
+        let name = "\(j.rawId).\(ext)"
+        dismiss()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+            onSendMedia(data, name, mime, auto)
+        }
     }
 
     private func loadImage(_ id: String) async {

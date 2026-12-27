@@ -405,7 +405,9 @@ struct ChatView: View {
                 WebPreviewSheet(onScreenshot: { data in handlePreviewShot(data) })
             }
             .sheet(isPresented: $showStudio) {
-                AIShopStudioSheet().environmentObject(app)
+                AIShopStudioSheet(onSendMedia: { data, name, mime, auto in
+                    handleStudioMedia(data, name: name, mime: mime, autoSend: auto)
+                }).environmentObject(app)
             }
     }
 
@@ -543,6 +545,26 @@ struct ChatView: View {
 
     private func handlePreviewShot(_ data: Data) {
         Task { await uploadBytes(data, name: "preview-\(Int(Date().timeIntervalSince1970)).jpg", mime: "image/jpeg") }
+    }
+
+    private func handleStudioMedia(_ data: Data, name: String, mime: String, autoSend: Bool) {
+        if autoSend {
+            let caption = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+            draft = ""
+            inputFocused = false
+            Task {
+                do {
+                    let up = try await app.api.uploadFile(data: data, filename: name, mimeType: mime, onProgress: nil)
+                    requestScrollToBottom()
+                    let text = caption.isEmpty ? "Смотри результат из AI-студии — проверь и при необходимости используй в проекте." : caption
+                    await vm.send(text: text, model: app.selectedModel, permissionMode: app.permissionMode, planMode: app.planMode, thinking: app.thinkingLevel, attachments: [up], maxNotify: app.maxNotifyEnabled, steer: vm.isRunning)
+                } catch {
+                    vm.errorText = "Не удалось вставить файл в чат: \(error.localizedDescription)"
+                }
+            }
+        } else {
+            Task { await uploadBytes(data, name: name, mime: mime) }
+        }
     }
 
     private func handleVoiceResult(_ text: String, sendNow: Bool) {
