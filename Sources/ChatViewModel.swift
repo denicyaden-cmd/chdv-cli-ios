@@ -14,6 +14,9 @@ struct ChatItem: Identifiable {
     var inputSummary: String
     var status: String
     var isError: Bool
+    var attachments: [MediaRef] = []
+    var localImages: [Data] = []
+    var inputDict: [String: Any] = [:]
 
     var isRunning: Bool { status == "running" }
 
@@ -30,7 +33,9 @@ struct ChatItem: Identifiable {
         let status = json.s("status", default: "ended")
         switch type {
         case "user_message":
-            return ChatItem(id: id, turnId: turnId, kind: .user, text: json.s("text"), output: "", inputText: "", toolName: "", inputSummary: "", status: status, isError: false)
+            var item = ChatItem(id: id, turnId: turnId, kind: .user, text: json.s("text"), output: "", inputText: "", toolName: "", inputSummary: "", status: status, isError: false)
+            item.attachments = json.arr("attachments").map { MediaRef.from(json: $0) }
+            return item
         case "assistant_message":
             return ChatItem(id: id, turnId: turnId, kind: .assistant, text: json.s("text"), output: "", inputText: "", toolName: "", inputSummary: "", status: status, isError: false)
         case "reasoning":
@@ -38,7 +43,9 @@ struct ChatItem: Identifiable {
         case "tool_call":
             let err = json.s("error")
             let out = json.s("output", default: err)
-            return ChatItem(id: id, turnId: turnId, kind: .tool, text: "", output: out, inputText: json.s("input_text"), toolName: json.s("name", default: "Инструмент"), inputSummary: summarizeInput(json["input"]), status: status, isError: !err.isEmpty)
+            var item = ChatItem(id: id, turnId: turnId, kind: .tool, text: "", output: out, inputText: json.s("input_text"), toolName: json.s("name", default: "Инструмент"), inputSummary: summarizeInput(json["input"]), status: status, isError: !err.isEmpty)
+            item.inputDict = (json["input"] as? [String: Any]) ?? [:]
+            return item
         case "notification":
             let title = json.s("title")
             let body = json.s("body")
@@ -118,6 +125,12 @@ final class ChatViewModel: NSObject, ObservableObject, URLSessionWebSocketDelega
     @Published var connState: ConnState = .connecting
     @Published var errorText: String?
     @Published var noticeText: String?
+    @Published var queuedPrompts: [PromptItemInfo] = []
+    @Published var activePromptInfo: PromptItemInfo?
+    @Published var skills: [SkillInfo] = []
+    @Published var promptExtras: PromptExtras = PromptExtras()
+    @Published var workspaceRoot: String = ""
+    private var lastCacheSave = Date.distantPast
 
     var sessionTitle = "Сессия"
     var onLocalNotify: ((String, String) -> Void)?
@@ -145,13 +158,84 @@ final class ChatViewModel: NSObject, ObservableObject, URLSessionWebSocketDelega
     init(sessionId: String, api: APIClient) {
         self.sessionId = sessionId
         self.api = api
+        self.promptExtras = PromptExtras.load(sessionId: sessionId)
         super.init()
     }
 
     func start() {
+        if items.isEmpty {
+            let cached = ChatCache.loadItems(sessionId: sessionId)
+            if !cached.isEmpty { items = cached }
+        }
         guard wsTask == nil, !userStopped else { return }
         userStopped = false
         connect()
+        Task { await refreshPrompts() }
+        Task { await loadSkills() }
+        Task {
+            if let d = try? await api.request(path: "/sessions/\(sessionId)", timeout: 15) {
+                let root = d.s("workspace_root", default: d.s("cwd"))
+                if !root.isEmpty { self.workspaceRoot = root }
+            }
+        }
+    }
+
+    func loadSkills() async {
+        if let list = try? await api.skills(sessionId: sessionId) {
+            skills = list
+        }
+    }
+
+    func refreshPrompts() async {
+        if let res = try? await api.promptQueue(sessionId: sessionId) {
+            activePromptInfo = res.active
+            queuedPrompts = res.queued
+            if res.active != nil { isRunning = true }
+        }
+    }
+
+    func cancelQueuedPrompt(_ id: String) async {
+        do {
+            try await api.abortPromptById(sessionId: sessionId, promptId: id)
+            await refreshPrompts()
+        } catch { errorText = error.localizedDescription }
+    }
+
+    func steerQueued(_ ids: [String]) async {
+        do {
+            try await api.steerQueuedPrompts(sessionId: sessionId, ids: ids)
+            await refreshPrompts()
+        } catch { errorText = error.localizedDescription }
+    }
+
+    func undoTurn(_ turnId: String) async {
+        guard !turnId.isEmpty, !turnId.hasPrefix("local") else {
+            errorText = "Этот ход ещё не сохранён на сервере"; return
+        }
+        do {
+            try await api.undoTurn(sessionId: sessionId, turnId: turnId)
+            isRunning = false
+            noticeText = "Ход откачен"
+            reconnectNow()
+        } catch { errorText = "Не удалось откатить: \(error.localizedDescription)" }
+    }
+
+    func forkSession() async -> String? {
+        do {
+            return try await api.forkSession(sessionId: sessionId)
+        } catch {
+            errorText = "Не удалось создать копию сессии: \(error.localizedDescription)"
+            return nil
+        }
+    }
+
+    func recentTurnsForHistory() -> [(number: Int, label: String)] {
+        let pairs: [(Int, Int)] = turnOrder.compactMap { tid in
+            guard let ord = turnOrdinals[tid] else { return nil }
+            return (ord, ord)
+        }.sorted { $0.0 < $1.0 }
+        let slice = Array(pairs.suffix(30))
+        return slice.map { (number: $0.0, label: "Ход №\($0.0) (№ в снапшоте)") }
     }
 
     func stop() {
@@ -438,6 +522,10 @@ final class ChatViewModel: NSObject, ObservableObject, URLSessionWebSocketDelega
         let presentIds = Set(itemMap.keys)
         for lp in localPending where !presentIds.contains(lp.id) { out.append(lp) }
         items = out
+        if Date().timeIntervalSince(lastCacheSave) > 1.5 {
+            lastCacheSave = Date()
+            ChatCache.saveItems(out, sessionId: sessionId)
+        }
     }
 
     private func scheduleRecompute() {
@@ -512,7 +600,7 @@ final class ChatViewModel: NSObject, ObservableObject, URLSessionWebSocketDelega
         }
     }
 
-    func send(text rawText: String, model: String, permissionMode: String, planMode: Bool, thinking: String, attachments: [UploadedFile], maxNotify: Bool) async {
+    func send(text rawText: String, model: String, permissionMode: String, planMode: Bool, thinking: String, attachments: [UploadedFile], maxNotify: Bool, steer: Bool = false) async {
         let text = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty || !attachments.isEmpty else { return }
         errorText = nil
@@ -520,21 +608,23 @@ final class ChatViewModel: NSObject, ObservableObject, URLSessionWebSocketDelega
             didTagSession = true
             Task { await api.tagSessionIOS(sessionId: sessionId, maxNotify: maxNotify) }
         }
-        let preview = text.isEmpty ? "Вложение (\(attachments.count))" : text
+        let preview = text
         let tempId = "local-" + UUID().uuidString
-        let optimistic = ChatItem(id: tempId, turnId: "local", kind: .user, text: preview, output: "", inputText: "", toolName: "", inputSummary: "", status: "ended", isError: false)
+        var optimistic = ChatItem(id: tempId, turnId: "local", kind: .user, text: preview, output: "", inputText: "", toolName: "", inputSummary: "", status: "ended", isError: false)
+        optimistic.attachments = attachments.map { MediaRef(fileId: $0.id, name: $0.name, isImage: $0.isImage, size: $0.size) }
+        optimistic.localImages = attachments.filter { $0.isImage }.map { $0.localData }
         localPending.append(optimistic)
-        isRunning = true
-        activeTurnSinceBoot = true
+        if !steer { isRunning = true; activeTurnSinceBoot = true }
         recomputeNow()
 
         do {
-            let pid = try await api.sendPrompt(sessionId: sessionId, text: text, model: model, permissionMode: permissionMode, planMode: planMode, thinking: thinking, attachments: attachments)
+            let pid = try await api.sendPrompt(sessionId: sessionId, text: text, model: model, permissionMode: permissionMode, planMode: planMode, thinking: thinking, attachments: attachments, steer: steer, extras: promptExtras)
             if !pid.isEmpty {
                 if let idx = localPending.firstIndex(where: { $0.id == tempId }) { localPending[idx].id = pid }
                 activePromptId = pid
             }
             recomputeNow()
+            await refreshPrompts()
         } catch is AuthRequiredError {
             localPending.removeAll { $0.id == tempId }
             isRunning = false

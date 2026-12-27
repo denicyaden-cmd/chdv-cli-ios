@@ -25,6 +25,7 @@ struct CHDVApp: App {
                     }
                 }
             }
+            .id(app.language)
             .environmentObject(app)
             .environment(\.dynamicTypeSize, app.dynamicTypeSize)
             .preferredColorScheme(app.colorScheme)
@@ -33,9 +34,13 @@ struct CHDVApp: App {
                     await app.start()
                 }
             }
+            .onOpenURL { url in
+                app.handleIncomingURL(url)
+            }
             .onChange(of: scenePhase) { _, newPhase in
                 if newPhase == .background {
                     wentBackgroundAt = Date()
+                    BackgroundRefresh.scheduleNext()
                     if app.faceIDEnabled, app.phase == .ready, app.lockDelaySeconds == 0 {
                         app.locked = true
                     }
@@ -59,15 +64,21 @@ struct MainTabsView: View {
     var body: some View {
         TabView(selection: $tab) {
             SessionsTabView(api: app.api, selectedTab: $tab)
-                .tabItem { Label("Сессии", systemImage: "bubble.left.and.bubble.right.fill") }
+                .tabItem { Label(tr("Сессии", "Sessions"), systemImage: "bubble.left.and.bubble.right.fill") }
                 .tag(0)
             ModelsTabView()
-                .tabItem { Label("Модели", systemImage: "sparkles") }
+                .tabItem { Label(tr("Модели", "Models"), systemImage: "sparkles") }
                 .tag(1)
             SettingsTabView()
-                .tabItem { Label("Настройки", systemImage: "gearshape.fill") }
+                .tabItem { Label(tr("Настройки", "Settings"), systemImage: "gearshape.fill") }
                 .tag(2)
         }
         .tint(Brand.accent)
+        .onChange(of: app.requestedSessionID) { _, v in
+            if v != nil { tab = 0 }
+        }
+        .onChange(of: app.incomingDraft != nil) { _, v in
+            if v { tab = 0 }
+        }
     }
 }

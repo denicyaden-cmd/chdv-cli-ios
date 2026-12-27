@@ -7,8 +7,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.9"
-    MARKETING_VERSION: "1.1.2"
-    CURRENT_PROJECT_VERSION: "10"
+    MARKETING_VERSION: "1.2.0"
+    CURRENT_PROJECT_VERSION: "11"
     TARGETED_DEVICE_FAMILY: "1,2"
     ENABLE_USER_SCRIPT_SANDBOXING: NO
     SWIFT_STRICT_CONCURRENCY: minimal
@@ -45,6 +45,16 @@ targets:
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
         ITSAppUsesNonExemptEncryption: false
+        NSMicrophoneUsageDescription: Микрофон используется для голосовой диктовки сообщений в чат
+        NSSpeechRecognitionUsageDescription: Распознавание речи преобразует вашу диктовку в текст сообщения
+        UIBackgroundModes:
+          - fetch
+        BGTaskSchedulerPermittedIdentifiers:
+          - chdv.refresh
+        CFBundleURLTypes:
+          - CFBundleURLName: com.inv.gen.url
+            CFBundleURLSchemes:
+              - chdvcli
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
     settings:

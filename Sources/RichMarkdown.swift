@@ -1,0 +1,268 @@
+import SwiftUI
+import UIKit
+
+enum MarkdownBlock {
+    case code(lang: String, text: String)
+    case heading(level: Int, text: String)
+    case table(headers: [String], rows: [[String]])
+    case image(url: String)
+    case paragraph(String)
+}
+
+enum RichMarkdownParser {
+    static func parse(_ text: String) -> [MarkdownBlock] {
+        let lines = text.components(separatedBy: "\n")
+        var blocks: [MarkdownBlock] = []
+        var i = 0
+        var paragraph: [String] = []
+
+        func flushParagraph() {
+            let joined = paragraph.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+            if !joined.isEmpty { blocks.append(.paragraph(joined)) }
+            paragraph = []
+        }
+
+        while i < lines.count {
+            let line = lines[i]
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+
+            if trimmed.hasPrefix("```") {
+                flushParagraph()
+                let lang = String(trimmed.dropFirst(3)).trimmingCharacters(in: .whitespaces)
+                var codeLines: [String] = []
+                i += 1
+                while i < lines.count, !lines[i].trimmingCharacters(in: .whitespaces).hasPrefix("```") {
+                    codeLines.append(lines[i])
+                    i += 1
+                }
+                if i < lines.count { i += 1 }
+                blocks.append(.code(lang: lang, text: codeLines.joined(separator: "\n")))
+                continue
+            }
+
+            if trimmed.hasPrefix("#"), isHeading(trimmed) {
+                flushParagraph()
+                let hashes = trimmed.prefix { $0 == "#" }.count
+                let title = String(trimmed.dropFirst(hashes)).trimmingCharacters(in: .whitespaces)
+                blocks.append(.heading(level: min(6, max(1, hashes)), text: title))
+                i += 1
+                continue
+            }
+
+            if trimmed.contains("|"), i + 1 < lines.count, isTableSeparator(lines[i + 1]) {
+                flushParagraph()
+                let headers = parseRow(trimmed)
+                var rows: [[String]] = []
+                i += 2
+                while i < lines.count, lines[i].contains("|"), !lines[i].trimmingCharacters(in: .whitespaces).isEmpty {
+                    rows.append(parseRow(lines[i]))
+                    i += 1
+                }
+                blocks.append(.table(headers: headers, rows: rows))
+                continue
+            }
+
+            if let imgUrl = standaloneImageUrl(trimmed) {
+                flushParagraph()
+                blocks.append(.image(url: imgUrl))
+                i += 1
+                continue
+            }
+
+            paragraph.append(line)
+            i += 1
+        }
+        flushParagraph()
+        return blocks
+    }
+
+    private static func isHeading(_ s: String) -> Bool {
+        let hashes = s.prefix { $0 == "#" }.count
+        guard hashes >= 1, hashes <= 6, s.count > hashes else { return false }
+        return s[s.index(s.startIndex, offsetBy: hashes)] == " "
+    }
+
+    private static func isTableSeparator(_ s: String) -> Bool {
+        let t = s.trimmingCharacters(in: .whitespaces)
+        guard t.contains("-"), t.contains("|") else { return false }
+        return t.replacingOccurrences(of: "|", with: "").replacingOccurrences(of: "-", with: "").replacingOccurrences(of: ":", with: "").replacingOccurrences(of: " ", with: "").isEmpty
+    }
+
+    private static func parseRow(_ line: String) -> [String] {
+        var t = line.trimmingCharacters(in: .whitespaces)
+        if t.hasPrefix("|") { t.removeFirst() }
+        if t.hasSuffix("|") { t.removeLast() }
+        return t.components(separatedBy: "|").map { $0.trimmingCharacters(in: .whitespaces) }
+    }
+
+    private static func standaloneImageUrl(_ s: String) -> String? {
+        guard s.hasPrefix("!["), let close = s.range(of: "]("), s.hasSuffix(")") else { return nil }
+        return String(s[close.upperBound..<s.index(before: s.endIndex)])
+    }
+
+    static func inlineAttributed(_ text: String) -> AttributedString {
+        if let a = try? AttributedString(markdown: text, options: AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)) {
+            return a
+        }
+        return AttributedString(text)
+    }
+
+    private static let keywords: Set<String> = [
+        "import","from","as","let","var","const","func","function","def","class","struct","enum","extension",
+        "return","if","else","guard","for","in","while","switch","case","default","break","continue","do","catch",
+        "try","await","async","throw","throws","public","private","internal","static","final","override","init",
+        "new","self","this","super","nil","null","true","false","None","True","False","and","or","not","is","with",
+        "lambda","yield","export","package","interface","type","protocol","where","when","then","fi","done","esac"
+    ]
+
+    static func highlighted(_ code: String, language: String) -> AttributedString {
+        let base = NSMutableAttributedString(string: code, attributes: [
+            .foregroundColor: UIColor(red: 0.86, green: 0.92, blue: 1.0, alpha: 1.0),
+            .font: UIFont.monospacedSystemFont(ofSize: 13, weight: .regular)
+        ])
+        guard code.count <= 12000 else { return AttributedString(base) }
+        let full = NSRange(location: 0, length: base.length)
+        let patterns: [(String, UIColor)] = [
+            ("(//[^\\n]*|#\\s*[^\\n]*|--[^\\n]*)", UIColor(red: 0.48, green: 0.62, blue: 0.55, alpha: 1)),
+            ("(\"(?:\\\\.|[^\"\\\\])*\"|'(?:\\\\.|[^'\\\\])*')", UIColor(red: 1.0, green: 0.72, blue: 0.46, alpha: 1)),
+            ("\\b\\d+(?:\\.\\d+)?\\b", UIColor(red: 0.86, green: 0.72, blue: 1.0, alpha: 1))
+        ]
+        for (pat, color) in patterns {
+            if let re = try? NSRegularExpression(pattern: pat) {
+                for m in re.matches(in: code, range: full) {
+                    base.addAttribute(.foregroundColor, value: color, range: m.range)
+                }
+            }
+        }
+        if let wordRe = try? NSRegularExpression(pattern: "\\b[A-Za-z_][A-Za-z0-9_]*\\b") {
+            for m in wordRe.matches(in: code, range: full) {
+                guard let swiftRange = Range(m.range, in: code) else { continue }
+                let w = String(code[swiftRange])
+                if keywords.contains(w) {
+                    base.addAttribute(.foregroundColor, value: UIColor(red: 0.35, green: 0.9, blue: 0.85, alpha: 1), range: m.range)
+                }
+            }
+        }
+        return AttributedString(base)
+    }
+}
+
+struct CodeBlockView: View {
+    let code: String
+    var language: String = ""
+    @State private var copied = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text(language.isEmpty ? "code" : language)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(Brand.cyan)
+                Spacer()
+                Button {
+                    UIPasteboard.general.string = code
+                    copied = true
+                    Task { @MainActor in
+                        try? await Task.sleep(nanoseconds: 1_500_000_000)
+                        copied = false
+                    }
+                } label: {
+                    Label(copied ? "Скопировано" : "Копировать", systemImage: copied ? "checkmark" : "doc.on.doc")
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(copied ? Brand.mint : Color.secondary)
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 10).padding(.top, 7).padding(.bottom, 2)
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                Text(RichMarkdownParser.highlighted(code, language: language))
+                    .textSelection(.enabled)
+                    .padding(.horizontal, 10)
+                    .padding(.bottom, 10)
+            }
+        }
+        .background(Brand.codeBg)
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Brand.border, lineWidth: 1))
+    }
+}
+
+struct MarkdownTableView: View {
+    let headers: [String]
+    let rows: [[String]]
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 0) {
+                    ForEach(Array(headers.enumerated()), id: \.offset) { _, h in
+                        Text(RichMarkdownParser.inlineAttributed(h))
+                            .font(.caption.weight(.bold))
+                            .frame(minWidth: 70, alignment: .leading)
+                            .padding(.horizontal, 8).padding(.vertical, 6)
+                            .background(Brand.mint.opacity(0.15))
+                    }
+                }
+                ForEach(Array(rows.enumerated()), id: \.offset) { rIdx, row in
+                    HStack(spacing: 0) {
+                        ForEach(Array(headers.enumerated()), id: \.offset) { cIdx, _ in
+                            let cell = row.indices.contains(cIdx) ? row[cIdx] : ""
+                            Text(RichMarkdownParser.inlineAttributed(cell))
+                                .font(.caption)
+                                .frame(minWidth: 70, alignment: .leading)
+                                .padding(.horizontal, 8).padding(.vertical, 5)
+                        }
+                    }
+                    .background(rIdx.isMultiple(of: 2) ? Color.secondary.opacity(0.06) : Color.clear)
+                    Divider()
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Brand.border, lineWidth: 1))
+        }
+    }
+}
+
+struct MarkdownTextView: View {
+    let text: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(Array(RichMarkdownParser.parse(text).enumerated()), id: \.offset) { _, block in
+                switch block {
+                case .code(let lang, let body):
+                    CodeBlockView(code: body, language: lang)
+                case .heading(let level, let t):
+                    Text(RichMarkdownParser.inlineAttributed(t))
+                        .font(level <= 1 ? .title3.weight(.bold) : (level == 2 ? .headline.weight(.bold) : .subheadline.weight(.semibold)))
+                        .foregroundStyle(.primary)
+                        .textSelection(.enabled)
+                        .padding(.top, level <= 2 ? 4 : 1)
+                case .table(let h, let r):
+                    MarkdownTableView(headers: h, rows: r)
+                case .image(let url):
+                    if let u = URL(string: url), u.scheme?.hasPrefix("http") == true {
+                        AsyncImage(url: u) { phase in
+                            if case .success(let img) = phase {
+                                img.resizable().scaledToFit().frame(maxWidth: 300, maxHeight: 300)
+                                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                            } else {
+                                Link("Изображение по ссылке", destination: u).font(.caption)
+                            }
+                        }
+                    } else {
+                        Text(url).font(.caption2).foregroundStyle(.secondary)
+                    }
+                case .paragraph(let t):
+                    Text(RichMarkdownParser.inlineAttributed(t))
+                        .font(.body)
+                        .foregroundStyle(.primary)
+                        .textSelection(.enabled)
+                        .tint(Brand.cyan)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}

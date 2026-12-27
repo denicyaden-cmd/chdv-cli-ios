@@ -92,6 +92,45 @@ final class RedirectBlocker: NSObject, URLSessionTaskDelegate, @unchecked Sendab
     }
 }
 
+private final class UploadSessionDelegate: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    private let lock = NSLock()
+    private let buffer = NSMutableData()
+    private let onProgress: (@Sendable (Double) -> Void)?
+    private var continuation: CheckedContinuation<(Data, HTTPURLResponse), Error>?
+
+    init(onProgress: (@Sendable (Double) -> Void)?) {
+        self.onProgress = onProgress
+    }
+
+    func setContinuation(_ c: CheckedContinuation<(Data, HTTPURLResponse), Error>) {
+        lock.lock(); continuation = c; lock.unlock()
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didSendBodyData bytesSent: Int64, totalBytesSent: Int64, totalBytesExpectedToSend: Int64) {
+        guard totalBytesExpectedToSend > 0, let p = onProgress else { return }
+        let ratio = min(1.0, max(0.0, Double(totalBytesSent) / Double(totalBytesExpectedToSend)))
+        p(ratio)
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        lock.lock(); buffer.append(data); lock.unlock()
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        lock.lock()
+        let c = continuation
+        continuation = nil
+        let data = buffer.copy() as? Data ?? Data()
+        lock.unlock()
+        guard let c else { return }
+        if let error { c.resume(throwing: error); return }
+        guard let http = task.response as? HTTPURLResponse else {
+            c.resume(throwing: ClientError(message: "Нет ответа сервера при загрузке")); return
+        }
+        c.resume(returning: (data, http))
+    }
+}
+
 final class APIClient: @unchecked Sendable {
     let cookieStore = HTTPCookieStorage.shared
     private let redirectBlocker = RedirectBlocker()
@@ -280,10 +319,53 @@ final class APIClient: @unchecked Sendable {
         return d.arr("items").map { ModelOption(json: $0) }.filter { !$0.alias.isEmpty }.sorted { $0.alias < $1.alias }
     }
 
-    func uploadFile(data: Data, filename: String, mimeType: String) async throws -> UploadedFile {
+    private func performUpload(req: URLRequest, body: Data, onProgress: (@Sendable (Double) -> Void)?) async throws -> (Data, HTTPURLResponse) {
+        let delegate = UploadSessionDelegate(onProgress: onProgress)
+        let cfg = URLSessionConfiguration.default
+        cfg.httpCookieStorage = cookieStore
+        cfg.httpCookieAcceptPolicy = .always
+        let s = URLSession(configuration: cfg, delegate: delegate, delegateQueue: nil)
+        defer { s.finishTasksAndInvalidate() }
+        return try await withCheckedThrowingContinuation { cont in
+            delegate.setContinuation(cont)
+            let task = s.uploadTask(with: req, from: body)
+            task.resume()
+        }
+    }
+
+    func downloadData(path: String, timeout: TimeInterval = 90) async throws -> (Data, String) {
+        guard let url = URL(string: cleanBase + "/api/v1" + path) else { throw ClientError(message: "Некорректный URL скачивания") }
+        var req = URLRequest(url: url)
+        req.httpMethod = "GET"
+        req.timeoutInterval = timeout
+        if !cookieHeader.isEmpty { req.setValue(cookieHeader, forHTTPHeaderField: "Cookie") }
+        let (data, http) = try await perform(req: req)
+        guard http.statusCode < 300, http.statusCode >= 200 else {
+            throw ClientError(message: "Ошибка скачивания (HTTP \(http.statusCode))")
+        }
+        let mime = http.value(forHTTPHeaderField: "Content-Type") ?? "application/octet-stream"
+        return (data, mime)
+    }
+
+    func putPlainText(pathWithQuery: String, body: String) async throws -> [String: Any] {
+        guard let url = URL(string: cleanBase + "/api/v1" + pathWithQuery) else { throw ClientError(message: "Некорректный URL записи") }
+        var req = URLRequest(url: url)
+        req.httpMethod = "PUT"
+        req.timeoutInterval = 60
+        req.setValue("text/plain", forHTTPHeaderField: "Content-Type")
+        req.httpBody = body.data(using: .utf8)
+        if !cookieHeader.isEmpty { req.setValue(cookieHeader, forHTTPHeaderField: "Cookie") }
+        let (data, http) = try await perform(req: req)
+        return try decodeEnvelope(data: data, http: http, label: "PUT \(pathWithQuery.prefix(40))")
+    }
+
+    func uploadFile(data: Data, filename: String, mimeType: String, onProgress: (@Sendable (Double) -> Void)? = nil) async throws -> UploadedFile {
         let boundary = "CHDVBoundary\(UUID().uuidString.replacingOccurrences(of: "-", with: ""))"
         let safeName = filename.replacingOccurrences(of: "\"", with: "").replacingOccurrences(of: "\r", with: "").replacingOccurrences(of: "\n", with: "")
         var body = Data()
+        body.append("--\(boundary)\r\n".data(using: .utf8)!)
+        body.append("Content-Disposition: form-data; name=\"name\"\r\n\r\n".data(using: .utf8)!)
+        body.append("\(safeName)\r\n".data(using: .utf8)!)
         body.append("--\(boundary)\r\n".data(using: .utf8)!)
         body.append("Content-Disposition: form-data; name=\"file\"; filename=\"\(safeName)\"\r\n".data(using: .utf8)!)
         body.append("Content-Type: \(mimeType)\r\n\r\n".data(using: .utf8)!)
@@ -293,11 +375,10 @@ final class APIClient: @unchecked Sendable {
         guard let url = URL(string: cleanBase + "/api/v1/files") else { throw ClientError(message: "Некорректный URL файлов") }
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
-        req.httpBody = body
-        req.timeoutInterval = 120
+        req.timeoutInterval = 180
         req.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
         if !cookieHeader.isEmpty { req.setValue(cookieHeader, forHTTPHeaderField: "Cookie") }
-        let (respData, http) = try await perform(req: req)
+        let (respData, http) = try await performUpload(req: req, body: body, onProgress: onProgress)
         let d = try decodeEnvelope(data: respData, http: http, label: "POST /files")
         let fid = d.s("id")
         guard !fid.isEmpty else { throw ClientError(message: "Файл загружен, но сервер не вернул ID") }
@@ -312,12 +393,10 @@ final class APIClient: @unchecked Sendable {
         )
     }
 
-    func sendPrompt(sessionId: String, text: String, model: String, permissionMode: String, planMode: Bool, thinking: String, attachments: [UploadedFile]) async throws -> String {
+    func buildPromptBody(text: String, model: String, permissionMode: String, planMode: Bool, thinking: String, attachments: [UploadedFile], extras: PromptExtras? = nil) -> [String: Any] {
         var content: [[String: Any]] = []
         if !text.isEmpty || attachments.isEmpty {
             content.append(["type": "text", "text": text.isEmpty ? "Смотри вложение" : text])
-        } else if !text.isEmpty {
-            content.append(["type": "text", "text": text])
         }
         for att in attachments {
             if att.isImage {
@@ -334,7 +413,20 @@ final class APIClient: @unchecked Sendable {
         if !permissionMode.isEmpty { body["permission_mode"] = permissionMode }
         if planMode { body["plan_mode"] = true }
         if !thinking.isEmpty { body["thinking"] = thinking }
-        let d = try await request(path: "/sessions/\(sessionId)/prompts", method: "POST", body: body, timeout: 60)
+        if let ex = extras {
+            if !ex.goalObjective.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { body["goal_objective"] = ex.goalObjective }
+            if !ex.goalControl.isEmpty { body["goal_control"] = ex.goalControl }
+            if ex.swarmMode { body["swarm_mode"] = true }
+            if !ex.agentId.isEmpty { body["agent_id"] = ex.agentId }
+            if !ex.disabledTools.isEmpty { body["disabled_tools"] = Array(ex.disabledTools).sorted() }
+        }
+        return body
+    }
+
+    func sendPrompt(sessionId: String, text: String, model: String, permissionMode: String, planMode: Bool, thinking: String, attachments: [UploadedFile], steer: Bool = false, extras: PromptExtras? = nil) async throws -> String {
+        let body = buildPromptBody(text: text, model: model, permissionMode: permissionMode, planMode: planMode, thinking: thinking, attachments: attachments, extras: extras)
+        let endpoint = steer ? "/sessions/\(sessionId)/steer" : "/sessions/\(sessionId)/prompts"
+        let d = try await request(path: endpoint, method: "POST", body: body, timeout: 60)
         return d.s("prompt_id")
     }
 

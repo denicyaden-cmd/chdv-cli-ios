@@ -23,12 +23,59 @@ final class AppState: ObservableObject {
     @Published var planMode: Bool { didSet { defaults.set(planMode, forKey: "chdv.planMode") } }
     @Published var thinkingLevel: String { didSet { defaults.set(thinkingLevel, forKey: "chdv.thinking") } }
     @Published var selectedModel: String { didSet { defaults.set(selectedModel, forKey: "chdv.model") } }
+    @Published var language: String { didSet { defaults.set(language, forKey: "chdv.lang") } }
+    @Published var pinnedSessionIDs: [String] { didSet { defaults.set(pinnedSessionIDs, forKey: "chdv.pinned") } }
+    @Published var requestedSessionID: String?
+    @Published var incomingDraft: IncomingDraft?
 
     @Published var models: [ModelOption] = []
     @Published var workspaces: [WorkspaceOption] = []
     @Published var checkingConnection = false
     @Published var connectionReport = ""
     @Published var connectionOK = false
+
+    struct IncomingDraft: Equatable {
+        let sessionId: String?
+        let text: String
+        let autoSend: Bool
+    }
+
+    struct DraftPayload {
+        let text: String
+        let autoSend: Bool
+    }
+
+    private var initialDrafts: [String: DraftPayload] = [:]
+
+    func registerInitialDraft(sessionId: String, text: String, autoSend: Bool) {
+        initialDrafts[sessionId] = DraftPayload(text: text, autoSend: autoSend)
+    }
+
+    func takeInitialDraft(sessionId: String) -> DraftPayload? {
+        defer { initialDrafts.removeValue(forKey: sessionId) }
+        return initialDrafts[sessionId]
+    }
+
+    func togglePin(_ id: String) {
+        if pinnedSessionIDs.contains(id) { pinnedSessionIDs.removeAll { $0 == id } }
+        else { pinnedSessionIDs.append(id) }
+    }
+
+    func handleIncomingURL(_ url: URL) {
+        guard url.scheme == "chdvcli" else { return }
+        let comps = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        let items = comps?.queryItems ?? []
+        let text = items.first(where: { $0.name == "text" })?.value ?? ""
+        let autoSend = (items.first(where: { $0.name == "auto" })?.value == "1")
+        let pathPart = url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        if url.host == "session", !pathPart.isEmpty {
+            incomingDraft = IncomingDraft(sessionId: pathPart, text: text, autoSend: autoSend)
+        } else if url.host == "session", pathPart.isEmpty, let sid = items.first(where: { $0.name == "id" })?.value {
+            incomingDraft = IncomingDraft(sessionId: sid, text: text, autoSend: autoSend)
+        } else {
+            incomingDraft = IncomingDraft(sessionId: nil, text: text, autoSend: autoSend)
+        }
+    }
 
     let api = APIClient()
     private let defaults = UserDefaults.standard
@@ -64,6 +111,9 @@ final class AppState: ObservableObject {
         planMode = defaults.bool(forKey: "chdv.planMode")
         thinkingLevel = defaults.string(forKey: "chdv.thinking") ?? ""
         selectedModel = defaults.string(forKey: "chdv.model") ?? ""
+        language = defaults.string(forKey: "chdv.lang") ?? "ru"
+        pinnedSessionIDs = defaults.stringArray(forKey: "chdv.pinned") ?? []
+        BackgroundRefresh.register()
         DiagLog.add("запуск приложения v\(DiagLog.appVersion)")
     }
 

@@ -61,7 +61,7 @@ struct ModelsTabView: View {
                     }
                 }
             }
-            .navigationTitle("Модели")
+            .navigationTitle(tr("Модели", "Models"))
             .searchable(text: $search, prompt: "Поиск модели или провайдера")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {

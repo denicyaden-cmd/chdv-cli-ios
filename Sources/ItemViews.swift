@@ -1,84 +1,48 @@
 import SwiftUI
-import UIKit
-
-struct CodeBlockView: View {
-    let code: String
-    @State private var copied = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Spacer()
-                Button {
-                    UIPasteboard.general.string = code
-                    copied = true
-                    Task { @MainActor in
-                        try? await Task.sleep(nanoseconds: 1_500_000_000)
-                        copied = false
-                    }
-                } label: {
-                    Label(copied ? "Скопировано" : "Копировать", systemImage: copied ? "checkmark" : "doc.on.doc")
-                        .font(.caption2.weight(.medium))
-                        .foregroundStyle(copied ? Brand.mint : Color.secondary)
-                }
-                .buttonStyle(.plain)
-                .padding(.horizontal, 10)
-                .padding(.top, 6)
-            }
-            ScrollView(.horizontal, showsIndicators: false) {
-                Text(code)
-                    .font(.system(.caption, design: .monospaced))
-                    .foregroundStyle(Color(hex: "DCEBFF"))
-                    .textSelection(.enabled)
-                    .padding(.horizontal, 10)
-                    .padding(.bottom, 10)
-            }
-        }
-        .background(Brand.codeBg)
-        .clipShape(RoundedRectangle(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Brand.border, lineWidth: 1))
-    }
-}
-
-struct MarkdownTextView: View {
-    let text: String
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            ForEach(MarkdownBlocks.split(text)) { block in
-                if block.isCode {
-                    CodeBlockView(code: block.text)
-                } else {
-                    Text(MarkdownBlocks.inline(block.text))
-                        .font(.body)
-                        .foregroundStyle(.primary)
-                        .textSelection(.enabled)
-                        .tint(Brand.cyan)
-                }
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
 
 struct ChatItemRow: View {
     let item: ChatItem
+    var sessionId: String = ""
+    var api: APIClient? = nil
+    var workspaceRoot: String = ""
+    var onUserAction: ((String, ChatItem) -> Void)? = nil
+
     @State private var reasoningOpen = false
     @State private var toolOpen = false
+    @State private var showDiffSheet = false
+    @State private var showToolFile = false
+
+    private var editOld: String { item.inputDict.s("old_string", default: item.inputDict.s("old_text")) }
+    private var editNew: String { item.inputDict.s("new_string", default: item.inputDict.s("new_text")) }
+    private var toolFilePath: String { item.inputDict.s("file_path", default: item.inputDict.s("path")) }
 
     var body: some View {
         switch item.kind {
         case .user:
             HStack {
-                Spacer(minLength: 36)
-                Text(item.text)
-                    .font(.body)
-                    .foregroundStyle(Color(hex: "04101F"))
-                    .textSelection(.enabled)
-                    .padding(.horizontal, 13)
-                    .padding(.vertical, 10)
-                    .background(Brand.mint.opacity(0.92))
-                    .clipShape(RoundedRectangle(cornerRadius: 16))
+                Spacer(minLength: 28)
+                VStack(alignment: .leading, spacing: 6) {
+                    if !item.attachments.isEmpty, let api {
+                        BubbleAttachmentsView(attachments: item.attachments, localImages: item.localImages,
+                                              sessionId: sessionId, api: api)
+                    }
+                    if !item.text.isEmpty {
+                        Text(item.text)
+                            .font(.body)
+                            .foregroundStyle(Color(hex: "04101F"))
+                            .textSelection(.enabled)
+                    }
+                }
+                .padding(.horizontal, 13)
+                .padding(.vertical, 10)
+                .background(Brand.mint.opacity(0.92))
+                .clipShape(RoundedRectangle(cornerRadius: 16))
+                .contextMenu {
+                    Button { onUserAction?("copy", item) } label: { Label("Копировать", systemImage: "doc.on.doc") }
+                    Button { onUserAction?("edit", item) } label: { Label("Редактировать…", systemImage: "pencil") }
+                    Button { onUserAction?("retry", item) } label: { Label("Повторить запрос", systemImage: "arrow.clockwise") }
+                    Button(role: .destructive) { onUserAction?("undo", item) } label: { Label("Откатить этот ход (undo)", systemImage: "arrow.uturn.backward.circle") }
+                }
             }
         case .assistant:
             AssistantAnswerRow(text: item.text)
@@ -89,7 +53,7 @@ struct ChatItemRow: View {
                 } label: {
                     HStack(spacing: 6) {
                         Image(systemName: "lightbulb")
-                        Text(item.isRunning ? "Думает…" : "Размышление")
+                        Text(item.isRunning ? tr("Думает…", "Thinking…") : tr("Размышление", "Reasoning"))
                             .font(.caption.weight(.medium))
                         if item.isRunning { ProgressView().scaleEffect(0.6) }
                         Spacer()
@@ -128,9 +92,7 @@ struct ChatItemRow: View {
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                         Spacer(minLength: 4)
-                        if item.isRunning {
-                            ProgressView().scaleEffect(0.6)
-                        }
+                        if item.isRunning { ProgressView().scaleEffect(0.6) }
                         Image(systemName: toolOpen ? "chevron.up" : "chevron.down")
                             .font(.caption2)
                             .foregroundStyle(.secondary)
@@ -140,6 +102,28 @@ struct ChatItemRow: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+
+                if !editOld.isEmpty || !editNew.isEmpty {
+                    Button {
+                        showDiffSheet = true
+                    } label: {
+                        Label("Изменения файла (diff)", systemImage: "plus.forwardslash.minus")
+                            .font(.caption2.weight(.medium)).foregroundStyle(Brand.mint)
+                            .padding(.horizontal, 10).padding(.bottom, 4)
+                    }
+                    .buttonStyle(.plain)
+                }
+                if !toolFilePath.isEmpty, api != nil {
+                    Button {
+                        showToolFile = true
+                    } label: {
+                        Label("Открыть файл из вызова", systemImage: "doc.text.magnifyingglass")
+                            .font(.caption2).foregroundStyle(Brand.cyan)
+                            .padding(.horizontal, 10).padding(.bottom, 4)
+                    }
+                    .buttonStyle(.plain)
+                }
+
                 if toolOpen {
                     if !item.inputText.isEmpty {
                         Text(item.inputText)
@@ -164,6 +148,16 @@ struct ChatItemRow: View {
             }
             .background(Color.secondary.opacity(0.07))
             .clipShape(RoundedRectangle(cornerRadius: 10))
+            .sheet(isPresented: $showDiffSheet) {
+                SimpleDiffSheet(title: item.toolName, oldText: editOld, newText: editNew)
+            }
+            .sheet(isPresented: $showToolFile) {
+                if let api {
+                    NavigationStack {
+                        FileContentView(api: api, sessionId: sessionId, workspaceRoot: workspaceRoot, relPath: toolFilePath)
+                    }
+                }
+            }
         case .notice:
             Text(item.text)
                 .font(.caption2)
