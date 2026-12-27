@@ -584,14 +584,13 @@ struct ChatView: View {
 
                 HStack(alignment: .center) {
                     TextField(tr("Введите сообщение…", "Type a message…"), text: $draft, axis: .vertical)
-                        .lineLimit(2...8)
+                        .lineLimit(8)
                         .font(.system(size: 16.5 * fontScale))
                         .lineSpacing(4)
-                        .frame(maxWidth: .infinity, alignment: .leading)
                         .focused($inputFocused)
                     Spacer(minLength: 0)
                 }
-                .frame(minHeight: 52, alignment: .leading)
+                .frame(minHeight: 56, alignment: .center)
                 .padding(.horizontal, 12)
 
                 HStack(spacing: 10) {
