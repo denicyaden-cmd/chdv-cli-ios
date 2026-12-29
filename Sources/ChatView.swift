@@ -921,18 +921,17 @@ struct ChatView: View {
                     .padding(.top, 4)
                 }
 
-                HStack(alignment: .top) {
+                HStack(alignment: .center) {
                     TextField(tr("Введите сообщение…", "Type a message…"), text: $draft, axis: .vertical)
-                        .lineLimit(8)
+                        .lineLimit(6)
                         .font(.system(size: 16.5 * fontScale))
                         .lineSpacing(4)
                         .focused($inputFocused)
                         .multilineTextAlignment(.leading)
-                        .padding(.vertical, 12)
+                        .padding(.vertical, 6)
                         .scrollContentBackground(.hidden)
-                    Spacer(minLength: 0)
                 }
-                .frame(minHeight: 56, maxHeight: 200, alignment: .topLeading)
+                .frame(minHeight: 56, alignment: .center)
                 .padding(.horizontal, 12)
 
                 HStack(spacing: 10) {
