@@ -68,21 +68,23 @@ struct BubbleAttachmentsView: View {
     let localImages: [Data]
     let sessionId: String
     let api: APIClient
-    @State private var fullImage: UIImage?
-    @State private var showFull = false
+    @State private var loadingFull = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             ForEach(Array(attachments.enumerated()), id: \.offset) { idx, att in
                 if att.isImage {
                     Button {
+                        guard !loadingFull else { return }
                         Task {
+                            loadingFull = true
+                            defer { loadingFull = false }
                             if let d = localImages.indices.contains(idx) ? localImages[idx] : nil,
                                let u = UIImage(data: d) {
-                                fullImage = u; showFull = true
+                                await MainActor.run { ImageViewerPresenter.present(u) }
                             } else if let d = try? await MediaDataLoader.shared.load(api: api, sessionId: sessionId, fileId: att.fileId),
                                       let u = UIImage(data: d) {
-                                fullImage = u; showFull = true
+                                await MainActor.run { ImageViewerPresenter.present(u) }
                             }
                         }
                     } label: {
@@ -110,11 +112,6 @@ struct BubbleAttachmentsView: View {
                     }
                     .buttonStyle(.plain)
                 }
-            }
-        }
-        .fullScreenCover(isPresented: $showFull) {
-            if let img = fullImage {
-                FullScreenImageView(image: img) { showFull = false }
             }
         }
     }
@@ -156,9 +153,10 @@ struct FullScreenImageView: View {
                 }
                 Spacer()
                 Button(action: onClose) {
-                    Image(systemName: "xmark.circle.fill").font(.title).foregroundStyle(.white)
-                        .shadow(radius: 4)
+                    Image(systemName: "xmark.circle.fill").font(.system(size: 32)).foregroundStyle(.white, Color.black.opacity(0.55))
+                        .padding(4)
                 }
+                .buttonStyle(.plain)
             }
             .padding(16)
         }
@@ -197,5 +195,27 @@ enum QuickLookPresenter {
         var vc = win?.rootViewController
         while let presented = vc?.presentedViewController { vc = presented }
         return vc
+    }
+}
+
+
+enum ImageViewerPresenter {
+    static func present(_ image: UIImage) {
+        DispatchQueue.main.async {
+            guard let top = QuickLookPresenter.topViewController() else { return }
+            let host = UIHostingController(rootView: FullScreenImageView(image: image, onClose: {
+                UIViewController.currentTop()?.dismiss(animated: true)
+            }))
+            host.modalPresentationStyle = .fullScreen
+            host.view.backgroundColor = .black
+            host.modalTransitionStyle = .crossDissolve
+            top.present(host, animated: true)
+        }
+    }
+}
+
+private extension UIViewController {
+    static func currentTop() -> UIViewController? {
+        QuickLookPresenter.topViewController()
     }
 }

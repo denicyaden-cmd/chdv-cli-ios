@@ -104,16 +104,106 @@ struct WebSettingsHubView: View {
     @Environment(\.dismiss) private var dismiss
     var showsClose = false
 
-    @State private var tab = 0
+    private var languageLabel: String { app.language == "en" ? "English" : "Русский" }
+    private var appearanceLabel: String {
+        switch app.themeMode {
+        case "light": return tr("Светлая", "Light")
+        case "system": return tr("Системная", "System")
+        default: return tr("Тёмная", "Dark")
+        }
+    }
+    private var workspaceShort: String {
+        let root = app.workspaceRoot.isEmpty ? "/home/denya" : app.workspaceRoot
+        return URL(fileURLWithPath: root).lastPathComponent
+    }
+
+    @ViewBuilder
+    private func row<Dest: View>(_ title: String, _ icon: String, value: String = "", @ViewBuilder dest: () -> Dest) -> some View {
+        NavigationLink(destination: dest) {
+            HStack(spacing: 12) {
+                Image(systemName: icon).font(.body).foregroundStyle(Brand.accent).frame(width: 24, alignment: .center)
+                Text(title).font(.body).foregroundStyle(.primary).lineLimit(1)
+                Spacer(minLength: 6)
+                if !value.isEmpty {
+                    Text(value).font(.subheadline).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
+                }
+            }
+        }
+    }
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 0) {
-                headerTabs
-                Divider()
-                tabContent
+            Form {
+                Section(header: Text(tr("Подключение", "Connection"))) {
+                    row(tr("Сервер и подключение", "Server & connection"), "network") {
+                        ServerSettingsScreen().environmentObject(app)
+                    }
+                    row(tr("Рабочая папка сессий", "Session folder"), "folder", value: workspaceShort) {
+                        WorkspaceSettingsScreen().environmentObject(app)
+                    }
+                }
+
+                Section(header: Text(tr("Приложение", "App"))) {
+                    row(tr("Язык", "Language"), "globe", value: languageLabel) {
+                        LanguageSettingsScreen().environmentObject(app)
+                    }
+                    row(tr("Внешний вид", "Appearance"), "moon", value: appearanceLabel) {
+                        AppearanceSettingsScreen().environmentObject(app)
+                    }
+                    row(tr("Цвет сообщений", "Bubble color"), "paintpalette") {
+                        BubbleColorSettingsScreen().environmentObject(app)
+                    }
+                    row(tr("Шрифт и размер текста", "Font & text size"), "textformat.size", value: "\(Int(app.fontScale * 100))%") {
+                        TypographySettingsScreen().environmentObject(app)
+                    }
+                }
+
+                Section(header: Text(tr("Работа агента", "Agent"))) {
+                    row(tr("Модель и агент по умолчанию", "Default model & agent"), "sparkles") {
+                        AgentDefaultsScreen().environmentObject(app)
+                    }
+                    row(tr("Отправка и сообщения", "Sending & messages"), "text.bubble") {
+                        TurnBehaviorScreen()
+                    }
+                    row(tr("Правила разрешений", "Permission rules"), "checkmark.shield") {
+                        PermissionRulesScreen()
+                    }
+                    row(tr("Провайдеры", "Providers"), "bolt", value: "\(app.models.count)") {
+                        ProvidersHubTab().environmentObject(app)
+                            .navigationTitle(tr("Провайдеры", "Providers"))
+                            .navigationBarTitleDisplayMode(.inline)
+                    }
+                }
+
+                Section(header: Text(tr("Безопасность и связь", "Security & alerts"))) {
+                    row(tr("Уведомления", "Notifications"), "bell") {
+                        NotificationsSettingsScreen().environmentObject(app)
+                    }
+                    row(tr("Безопасность и вход", "Security & sign in"), "lock.shield") {
+                        SecuritySettingsScreen().environmentObject(app)
+                    }
+                    row("SSH-хосты", "server.rack") {
+                        SSHHubTab().environmentObject(app)
+                            .navigationTitle("SSH-хосты")
+                            .navigationBarTitleDisplayMode(.inline)
+                    }
+                }
+
+                Section(header: Text(tr("Расширения и система", "Extensions & system"))) {
+                    row(tr("Плагины", "Plugins"), "puzzlepiece.extension") {
+                        PluginsHubTab().environmentObject(app)
+                            .navigationTitle(tr("Плагины", "Plugins"))
+                            .navigationBarTitleDisplayMode(.inline)
+                    }
+                    row(tr("Диагностика и данные", "Diagnostics & data"), "doc.text.magnifyingglass") {
+                        DiagnosticsSettingsScreen()
+                    }
+                    row(tr("О программе", "About"), "info.circle", value: DiagLog.appVersion) {
+                        AboutSettingsScreen().environmentObject(app)
+                    }
+                }
             }
-            .background(Color(UIColor.systemBackground))
+            .listStyle(.insetGrouped)
             .navigationTitle(tr("Настройки", "Settings"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -126,49 +216,6 @@ struct WebSettingsHubView: View {
         }
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
-    }
-
-    private var headerTabs: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                tabButton(0, tr("Основные", "General"), "slider.horizontal.3")
-                tabButton(1, tr("Агент", "Agent"), "cpu")
-                tabButton(2, tr("Провайдеры", "Providers"), "bolt")
-                tabButton(3, "SSH", "server.rack")
-                tabButton(4, tr("Плагины", "Plugins"), "sparkles")
-                tabButton(5, tr("О программе", "About"), "info.circle")
-            }
-            .padding(.horizontal, 14).padding(.vertical, 10)
-        }
-        .background(Color(UIColor.secondarySystemBackground).opacity(0.5))
-    }
-
-    private func tabButton(_ idx: Int, _ label: String, _ icon: String) -> some View {
-        Button {
-            withAnimation(.easeInOut(duration: 0.18)) { tab = idx }
-        } label: {
-            HStack(spacing: 6) {
-                Image(systemName: icon).font(.system(size: 12))
-                Text(label).font(.system(size: 13, weight: tab == idx ? .semibold : .regular))
-            }
-            .foregroundStyle(tab == idx ? Color.primary : Color.secondary)
-            .padding(.horizontal, 12).padding(.vertical, 8)
-            .background(tab == idx ? Color.secondary.opacity(0.15) : Color.clear)
-            .clipShape(RoundedRectangle(cornerRadius: 10))
-        }
-        .buttonStyle(.plain)
-    }
-
-    @ViewBuilder
-    private var tabContent: some View {
-        switch tab {
-        case 0: GeneralHubTab()
-        case 1: AgentHubTab()
-        case 2: ProvidersHubTab()
-        case 3: SSHHubTab()
-        case 4: PluginsHubTab()
-        default: AboutHubTab()
-        }
     }
 }
 

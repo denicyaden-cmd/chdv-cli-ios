@@ -4,8 +4,6 @@ struct ToolMediaStripView: View {
     let media: [MediaRef]
     let sessionId: String
     let api: APIClient
-    @State private var fullImage: UIImage?
-    @State private var showFull = false
 
     private var images: [MediaRef] { media.filter { $0.isImage && !$0.fileId.isEmpty } }
     private var files: [MediaRef] { media.filter { !$0.isImage && !$0.fileId.isEmpty } }
@@ -14,14 +12,14 @@ struct ToolMediaStripView: View {
         VStack(alignment: .leading, spacing: 8) {
             if images.count == 1, let m = images.first {
                 InlineToolImage(m: m, sessionId: sessionId, api: api, maxHeight: 250, maxWidth: 320) { img in
-                    fullImage = img; showFull = true
+                    ImageViewerPresenter.present(img)
                 }
             } else if images.count > 1 {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                         ForEach(Array(images.enumerated()), id: \.offset) { _, m in
                             InlineToolImage(m: m, sessionId: sessionId, api: api, maxHeight: 150, maxWidth: 210) { img in
-                                fullImage = img; showFull = true
+                                ImageViewerPresenter.present(img)
                             }
                         }
                     }
@@ -39,11 +37,6 @@ struct ToolMediaStripView: View {
                     .background(Color.secondary.opacity(0.08)).clipShape(RoundedRectangle(cornerRadius: 6))
                 }
                 .buttonStyle(.plain)
-            }
-        }
-        .fullScreenCover(isPresented: $showFull) {
-            if let img = fullImage {
-                FullScreenImageView(image: img) { showFull = false }
             }
         }
     }
@@ -133,9 +126,10 @@ struct ToolGroupView: View {
                 withAnimation(.easeInOut(duration: 0.2)) { manualOpen = !isOpen }
             } label: {
                 HStack(spacing: 8) {
-                    if hasRunning {
-                        ProgressView().scaleEffect(0.65).frame(width: 14, height: 14)
+                    ZStack {
+                        if hasRunning { ProgressView().scaleEffect(0.5) }
                     }
+                    .frame(width: 14, height: 14)
                     Text(hasRunning ? (headerText + " · выполняется…") : headerText)
                         .font(.system(size: 12 * fontScale))
                         .foregroundStyle(Color.secondary)

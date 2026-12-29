@@ -389,21 +389,14 @@ struct SessionsTabView: View {
             }
         }
         ToolbarItem(placement: .topBarTrailing) {
-            Menu {
-                Button { Task { if let sid = await store.create(in: defaultRoot) { openNew(sid) } } } label: {
-                    Label("В папке по умолчанию (\(URL(fileURLWithPath: defaultRoot).lastPathComponent))", systemImage: "plus.bubble.fill")
-                }
-                if !app.workspaces.isEmpty {
-                    Divider()
-                    ForEach(app.workspaces) { w in
-                        Button { Task { if let sid = await store.create(in: w.root) { openNew(sid) } } } label: {
-                            Label(w.name, systemImage: "folder")
-                        }
-                    }
-                }
+            Button {
+                Task { if let sid = await store.create(in: defaultRoot) { openNew(sid) } }
             } label: {
-                if store.loading { ProgressView().scaleEffect(0.8) }
-                else { Image(systemName: "plus.bubble.fill") }
+                ZStack {
+                    if store.loading { ProgressView().scaleEffect(0.8) }
+                    else { Image(systemName: "plus.bubble.fill") }
+                }
+                .frame(width: 26, height: 26)
             }
             .disabled(store.loading)
         }

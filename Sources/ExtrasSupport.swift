@@ -107,6 +107,21 @@ enum ChatExporter {
     }
 }
 
+enum SharePresenter {
+    static func present(_ urls: [URL]) {
+        DispatchQueue.main.async {
+            let activity = UIActivityViewController(activityItems: urls, applicationActivities: nil)
+            if let pop = activity.popoverPresentationController, let top = QuickLookPresenter.topViewController() {
+                pop.sourceView = top.view
+                pop.sourceRect = CGRect(x: top.view.bounds.midX, y: top.view.bounds.maxY - 120, width: 1, height: 1)
+                pop.permittedArrowDirections = .down
+            }
+            guard let top = QuickLookPresenter.topViewController() else { return }
+            top.present(activity, animated: true)
+        }
+    }
+}
+
 struct ShareURLsView: UIViewControllerRepresentable {
     let urls: [URL]
     func makeUIViewController(context: Context) -> UIActivityViewController {

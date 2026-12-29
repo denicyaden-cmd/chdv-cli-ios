@@ -14,11 +14,6 @@ struct BottomSentinelYKey: PreferenceKey {
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
 }
 
-struct URLShareBox: Identifiable {
-    let id = UUID()
-    let urls: [URL]
-}
-
 struct ChatView: View {
     @EnvironmentObject var app: AppState
     @Environment(\.scenePhase) private var scenePhase
@@ -54,7 +49,6 @@ struct ChatView: View {
     @State private var showTasksAgents = false
     @State private var showBashSheet = false
     @State private var showNewTaskFromChat = false
-    @State private var showReview = false
     @State private var showContextSheet = false
     @State private var showWebPreview = false
     @State private var showStudio = false
@@ -69,7 +63,6 @@ struct ChatView: View {
     @State private var chatMatchIdx = 0
     @State private var currentMatchId: String? = nil
     @State private var showGoalTools = false
-    @State private var shareBox: URLShareBox?
 
     @State private var editCandidate: ChatItem?
     @State private var undoCandidate: ChatItem?
@@ -266,54 +259,32 @@ struct ChatView: View {
     private let chatFileTypes: [UTType] = [UTType.item]
 
     private var chatMenu: some View {
-        Menu {
-            Button { withAnimation { showChatSearch = true } } label: { Label(tr("Поиск в чате", "Find in chat"), systemImage: "magnifyingglass") }
-            Button { toggleSessionNotify() } label: { Label(sessionMaxNotify ? "MAX-уведомления чата: вкл" : "MAX-уведомления чата: выкл", systemImage: sessionMaxNotify ? "bell.badge" : "bell.slash") }
-            Divider()
-            Button { showReview = true } label: { Label(tr("Проверить изменения", "Review changes"), systemImage: "plus.forwardslash.minus") }
-            Button { showNewTaskFromChat = true } label: { Label(tr("Новая задача (ветка / среда)", "New task (branch / env)"), systemImage: "plus.bubble") }
-            Button { Task { await vm.runSessionAction("takeover") } } label: { Label(tr("Подхватить живую сессию", "Take over session"), systemImage: "hand.raised") }
-            Button { showModels = true } label: { Label("Выбрать модель", systemImage: "sparkles") }
-            Button { showFileBrowser = true } label: { Label("Файлы проекта", systemImage: "folder") }
-            Button { showChanges = true } label: { Label("Изменения файлов (diff)", systemImage: "plus.forwardslash.minus") }
-            Button { showTasksAgents = true } label: { Label("План задач и подагенты", systemImage: "checklist") }
-            Button { showGit = true } label: { Label("Git и diff рабочей папки", systemImage: "arrow.triangle.branch") }
-            Button { showGoalTools = true } label: { Label("Цель, рой и инструменты", systemImage: "target") }
-            Divider()
-            ShareLink(item: vm.transcriptMarkdown()) {
-                Label("Поделиться чатом (текст)", systemImage: "square.and.arrow.up")
-            }
-            Button { exportMarkdown() } label: { Label("Экспорт в файл .md", systemImage: "doc.text") }
-            Button { exportPDF() } label: { Label("Экспорт в PDF", systemImage: "doc.richtext") }
-            Button {
+        ChatOptionsMenuView(
+            sessionMaxNotify: sessionMaxNotify,
+            onSearch: { withAnimation { showChatSearch = true } },
+            onToggleNotify: { toggleSessionNotify() },
+            onNewTask: { showNewTaskFromChat = true },
+            onTakeover: { Task { await vm.runSessionAction("takeover") } },
+            onModels: { showModels = true },
+            onFiles: { showFileBrowser = true },
+            onDiff: { showChanges = true },
+            onTasksAgents: { showTasksAgents = true },
+            onGit: { showGit = true },
+            onGoalTools: { showGoalTools = true },
+            onShareText: { shareTranscriptText() },
+            onExportMD: { exportMarkdown() },
+            onExportPDF: { exportPDF() },
+            onCopyTranscript: {
                 UIPasteboard.general.string = vm.transcriptMarkdown()
                 vm.noticeText = "Переписка скопирована"
-            } label: {
-                Label("Копировать всю переписку", systemImage: "doc.on.doc")
-            }
-            Divider()
-            Button {
-                Task { if let sid = await vm.forkSession() { app.requestedSessionID = sid } }
-            } label: {
-                Label("Создать копию сессии (fork)", systemImage: "arrow.branch")
-            }
-            Button { Task { await vm.runSessionAction("continue") } } label: {
-                Label("Продолжить ответ", systemImage: "play.fill")
-            }
-            Button { confirmCompact = true } label: {
-                Label("Сжать контекст", systemImage: "arrow.down.right.and.arrow.up.left")
-            }
-            Divider()
-            Button { vm.reconnectNow() } label: { Label("Переподключиться", systemImage: "arrow.clockwise") }
-            Button { Task { await vm.refreshPending(); await vm.refreshPrompts() } } label: {
-                Label("Обновить разрешения и очередь", systemImage: "hand.raised")
-            }
-        } label: {
-            HStack(spacing: 8) {
-                if vm.isRunning { ProgressView().scaleEffect(0.7) }
-                Image(systemName: "ellipsis.circle")
-            }
-        }
+            },
+            onFork: { Task { if let sid = await vm.forkSession() { app.requestedSessionID = sid } } },
+            onContinue: { Task { await vm.runSessionAction("continue") } },
+            onCompact: { confirmCompact = true },
+            onReconnect: { vm.reconnectNow() },
+            onRefreshQueue: { Task { await vm.refreshPending(); await vm.refreshPrompts() } }
+        )
+        .equatable()
     }
 
     private var navBaseScreen: some View {
@@ -399,11 +370,9 @@ struct ChatView: View {
             }
             .sheet(isPresented: $showTasksAgents) { TasksAndAgentsSheet(items: vm.items) }
             .sheet(isPresented: $showNewTaskFromChat) { NewTaskSheet(onCreated: { sid in app.requestedSessionID = sid }).environmentObject(app) }
-            .sheet(isPresented: $showReview) { ReviewChangesSheet(sessionId: vm.sessionId, workspaceRoot: vm.workspaceRoot.isEmpty ? app.workspaceRoot : vm.workspaceRoot, repoRoot: vm.workspaceRoot.isEmpty ? app.workspaceRoot : vm.workspaceRoot).environmentObject(app) }
             .sheet(isPresented: $showBashSheet) { BashTasksSheet(items: bashItems) }
             .sheet(isPresented: $showGoalTools) { GoalAndToolsSheet(sessionId: vm.sessionId, api: app.api) }
             .sheet(isPresented: $showGit) { GitProjectSheet(api: app.api, sessionId: vm.sessionId) }
-            .sheet(item: $shareBox) { box in ShareURLsView(urls: box.urls) }
             .sheet(isPresented: $showContextSheet) {
                 ContextHealthSheet(sessionId: vm.sessionId, api: app.api,
                                    workspaceRoot: vm.workspaceRoot.isEmpty ? app.workspaceRoot : vm.workspaceRoot,
@@ -860,38 +829,21 @@ struct ChatView: View {
     }
 
     private var plusMenu: some View {
-                    Menu {
-                        Button { showFileImporter = true } label: { Label(tr("Файлы", "Files"), systemImage: "paperclip") }
-                        Button { showPhotoLibrary = true } label: { Label(tr("Фото из галереи", "Photos"), systemImage: "photo.on.rectangle") }
-                        Divider()
-                        Button {
-                            draft = (draft.hasSuffix(" ") || draft.isEmpty ? draft : draft + " ") + "/"
-                            inputFocused = true
-                        } label: { Label(tr("Команды и навыки", "Commands & skills"), systemImage: "command") }
-                        Button {
-                            draft = (draft.isEmpty || draft.hasSuffix(" ") ? draft : draft + " ") + "@"
-                            inputFocused = true
-                        } label: { Label(tr("Упомянуть файл (@)", "Mention (@)"), systemImage: "at") }
-                        Divider()
-                        Button { showGoalTools = true } label: { Label(tr("Цель (Goal)", "Goal"), systemImage: "target") }
-                        Button {
-                            app.planMode.toggle()
-                        } label: { Label(app.planMode ? tr("Выключить план", "Turn plan off") : tr("Включить план", "Turn plan on"), systemImage: "pencil.line") }
-                        Button {
-                            vm.promptExtras.swarmMode.toggle()
-                            vm.promptExtras.save(sessionId: vm.sessionId)
-                        } label: { Label(vm.promptExtras.swarmMode ? tr("Выключить рой", "Turn swarm off") : tr("Рой субагентов", "Swarm mode"), systemImage: "point.3.connected.trianglepath.dotted") }
-                        Divider()
-                        Button { showWebPreview = true } label: { Label("Превью сайта + скриншот", systemImage: "safari") }
-                        Button { showStudio = true } label: { Label("AI-студия (картинка / видео)", systemImage: "photo.artframe") }
-                        Toggle("Генерировать прямо в чате по запросу", isOn: $app.inChatGenEnabled)
-                    } label: {
-                        Image(systemName: "plus")
-                            .font(.system(size: 20, weight: .regular))
-                            .foregroundStyle(.primary)
-                            .frame(width: 32, height: 32)
-                    }
-                    .buttonStyle(.plain)
+        PlusOptionsMenuView(
+            planMode: app.planMode,
+            swarmMode: vm.promptExtras.swarmMode,
+            inChatGen: app.inChatGenEnabled,
+            onFiles: { showFileImporter = true },
+            onPhotos: { showPhotoLibrary = true },
+            onGoal: { showGoalTools = true },
+            onTogglePlan: { app.planMode.toggle() },
+            onToggleSwarm: {
+                vm.promptExtras.swarmMode.toggle()
+                vm.promptExtras.save(sessionId: vm.sessionId)
+            },
+            onToggleGen: { app.inChatGenEnabled.toggle() }
+        )
+        .equatable()
     }
 
     private var statusPillsRow: some View {
@@ -900,7 +852,10 @@ struct ChatView: View {
                     HStack(spacing: 6) {
                         Image(systemName: "terminal").font(.system(size: 13))
                         Text("Bash").font(.system(size: 13, weight: .medium))
-                        if bashIsRunning { ProgressView().scaleEffect(0.6) }
+                        ZStack {
+                            if bashIsRunning { ProgressView().scaleEffect(0.45) }
+                        }
+                        .frame(width: 12, height: 12)
                     }
                     .foregroundStyle(.primary).padding(.horizontal, 11).padding(.vertical, 6)
                     .background(Color(UIColor.secondarySystemBackground)).clipShape(RoundedRectangle(cornerRadius: 11))
@@ -908,17 +863,9 @@ struct ChatView: View {
                 Button { showTasksAgents = true } label: {
                     HStack(spacing: 6) {
                         Image(systemName: "list.bullet.rectangle").font(.system(size: 12))
-                        Text("Progress \(todoProgress.0)/\(todoProgress.1)").font(.system(size: 13, weight: .medium))
+                        Text("Progress \(todoProgress.0)/\(todoProgress.1)").font(.system(size: 13, weight: .medium)).monospacedDigit()
                     }
                     .foregroundStyle(.primary).padding(.horizontal, 11).padding(.vertical, 6)
-                    .background(Color(UIColor.secondarySystemBackground)).clipShape(RoundedRectangle(cornerRadius: 11))
-                }.buttonStyle(.plain)
-                Button { showReview = true } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "plus.forwardslash.minus").font(.system(size: 11))
-                        Text("Изм.").font(.system(size: 12, weight: .medium))
-                    }
-                    .foregroundStyle(.primary).padding(.horizontal, 10).padding(.vertical, 6)
                     .background(Color(UIColor.secondarySystemBackground)).clipShape(RoundedRectangle(cornerRadius: 11))
                 }.buttonStyle(.plain)
                 Spacer()
@@ -968,19 +915,24 @@ struct ChatView: View {
                                 .clipShape(RoundedRectangle(cornerRadius: 10))
                             }
                         }
-                        .padding(.horizontal, 8).padding(.top, 6)
+                        .padding(.horizontal, 8)
                     }
+                    .frame(height: 74)
+                    .padding(.top, 4)
                 }
 
-                HStack(alignment: .center) {
+                HStack(alignment: .top) {
                     TextField(tr("Введите сообщение…", "Type a message…"), text: $draft, axis: .vertical)
                         .lineLimit(8)
                         .font(.system(size: 16.5 * fontScale))
                         .lineSpacing(4)
                         .focused($inputFocused)
+                        .multilineTextAlignment(.leading)
+                        .padding(.vertical, 12)
+                        .scrollContentBackground(.hidden)
                     Spacer(minLength: 0)
                 }
-                .frame(minHeight: 56, alignment: .center)
+                .frame(minHeight: 56, maxHeight: 200, alignment: .topLeading)
                 .padding(.horizontal, 12)
 
                 HStack(spacing: 10) {
@@ -1272,12 +1224,17 @@ struct ChatView: View {
 
     private func exportMarkdown() {
         guard let u = ChatExporter.makeMarkdownFile(title: title, text: vm.transcriptMarkdown()) else { return }
-        shareBox = URLShareBox(urls: [u])
+        SharePresenter.present([u])
     }
 
     private func exportPDF() {
         guard let u = ChatExporter.makePDFFile(title: title, text: vm.transcriptMarkdown()) else { return }
-        shareBox = URLShareBox(urls: [u])
+        SharePresenter.present([u])
+    }
+
+    private func shareTranscriptText() {
+        guard let u = ChatExporter.makeMarkdownFile(title: title, text: vm.transcriptMarkdown()) else { return }
+        SharePresenter.present([u])
     }
 }
 
@@ -1320,5 +1277,108 @@ struct BashTasksSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Закрыть") { dismiss() } } }
         }
+    }
+}
+
+
+private struct ChatOptionsMenuView: View, Equatable {
+    let sessionMaxNotify: Bool
+    let onSearch: () -> Void
+    let onToggleNotify: () -> Void
+    let onNewTask: () -> Void
+    let onTakeover: () -> Void
+    let onModels: () -> Void
+    let onFiles: () -> Void
+    let onDiff: () -> Void
+    let onTasksAgents: () -> Void
+    let onGit: () -> Void
+    let onGoalTools: () -> Void
+    let onShareText: () -> Void
+    let onExportMD: () -> Void
+    let onExportPDF: () -> Void
+    let onCopyTranscript: () -> Void
+    let onFork: () -> Void
+    let onContinue: () -> Void
+    let onCompact: () -> Void
+    let onReconnect: () -> Void
+    let onRefreshQueue: () -> Void
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.sessionMaxNotify == rhs.sessionMaxNotify
+    }
+
+    var body: some View {
+        Menu {
+            Button(action: onSearch) { Label(tr("Поиск в чате", "Find in chat"), systemImage: "magnifyingglass") }
+            Button(action: onToggleNotify) { Label(sessionMaxNotify ? "MAX-уведомления чата: вкл" : "MAX-уведомления чата: выкл", systemImage: sessionMaxNotify ? "bell.badge" : "bell.slash") }
+            Divider()
+            Button(action: onNewTask) { Label(tr("Новая задача (ветка / среда)", "New task (branch / env)"), systemImage: "plus.bubble") }
+            Button(action: onTakeover) { Label(tr("Подхватить живую сессию", "Take over session"), systemImage: "hand.raised") }
+            Button(action: onModels) { Label("Выбрать модель", systemImage: "sparkles") }
+            Button(action: onFiles) { Label("Файлы проекта", systemImage: "folder") }
+            Button(action: onDiff) { Label("Изменения файлов (diff)", systemImage: "plus.forwardslash.minus") }
+            Button(action: onTasksAgents) { Label("План задач и подагенты", systemImage: "checklist") }
+            Button(action: onGit) { Label("Git и diff рабочей папки", systemImage: "arrow.triangle.branch") }
+            Button(action: onGoalTools) { Label("Цель, рой и инструменты", systemImage: "target") }
+            Divider()
+            Button(action: onShareText) { Label("Поделиться чатом (текст)", systemImage: "square.and.arrow.up") }
+            Button(action: onExportMD) { Label("Экспорт в файл .md", systemImage: "doc.text") }
+            Button(action: onExportPDF) { Label("Экспорт в PDF", systemImage: "doc.richtext") }
+            Button(action: onCopyTranscript) { Label("Копировать всю переписку", systemImage: "doc.on.doc") }
+            Divider()
+            Button(action: onFork) { Label("Создать копию сессии (fork)", systemImage: "arrow.branch") }
+            Button(action: onContinue) { Label("Продолжить ответ", systemImage: "play.fill") }
+            Button(action: onCompact) { Label("Сжать контекст", systemImage: "arrow.down.right.and.arrow.up.left") }
+            Divider()
+            Button(action: onReconnect) { Label("Переподключиться", systemImage: "arrow.clockwise") }
+            Button(action: onRefreshQueue) { Label("Обновить разрешения и очередь", systemImage: "hand.raised") }
+        } label: {
+            Image(systemName: "ellipsis.circle")
+                .frame(width: 24, height: 24)
+        }
+        .buttonStyle(.plain)
+        .transaction { $0.animation = nil }
+    }
+}
+
+private struct PlusOptionsMenuView: View, Equatable {
+    let planMode: Bool
+    let swarmMode: Bool
+    let inChatGen: Bool
+    let onFiles: () -> Void
+    let onPhotos: () -> Void
+    let onGoal: () -> Void
+    let onTogglePlan: () -> Void
+    let onToggleSwarm: () -> Void
+    let onToggleGen: () -> Void
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.planMode == rhs.planMode && lhs.swarmMode == rhs.swarmMode && lhs.inChatGen == rhs.inChatGen
+    }
+
+    var body: some View {
+        Menu {
+            Button(action: onFiles) { Label(tr("Файлы", "Files"), systemImage: "paperclip") }
+            Button(action: onPhotos) { Label(tr("Фото из галереи", "Photos"), systemImage: "photo.on.rectangle") }
+            Divider()
+            Button(action: onTogglePlan) {
+                Label(planMode ? tr("Выключить план", "Turn plan off") : tr("Включить план", "Turn plan on"), systemImage: planMode ? "checkmark" : "pencil.line")
+            }
+            Button(action: onToggleSwarm) {
+                Label(swarmMode ? tr("Выключить рой", "Turn swarm off") : tr("Рой субагентов", "Swarm mode"), systemImage: swarmMode ? "checkmark" : "point.3.connected.trianglepath.dotted")
+            }
+            Button(action: onGoal) { Label(tr("Цель (Goal)", "Goal"), systemImage: "target") }
+            Divider()
+            Button(action: onToggleGen) {
+                Label("Генерировать прямо в чате по запросу", systemImage: inChatGen ? "checkmark.circle.fill" : "circle")
+            }
+        } label: {
+            Image(systemName: "plus")
+                .font(.system(size: 20, weight: .regular))
+                .foregroundStyle(.primary)
+                .frame(width: 32, height: 32)
+        }
+        .buttonStyle(.plain)
+        .transaction { $0.animation = nil }
     }
 }

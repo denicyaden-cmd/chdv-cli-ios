@@ -158,7 +158,6 @@ struct AIShopStudioSheet: View {
     @State private var loadedImages: [String: UIImage] = [:]
     @State private var downloadedURLs: [String: URL] = [:]
     @State private var cloudSaved: [String: String] = [:]
-    @State private var shareBox: StudioShareItem?
     @State private var players: [String: AVPlayer] = [:]
     @State private var loadingImages: Set<String> = []
 
@@ -233,7 +232,7 @@ struct AIShopStudioSheet: View {
                             if j.status == "done", j.kind == "video", j.hasFile {
                                 if let u = downloadedURLs[j.rawId] {
                                     VideoPlayer(player: playerFor(j.rawId, url: u)).frame(height: 200).clipShape(RoundedRectangle(cornerRadius: 10))
-                                    Button("Поделиться / сохранить на телефон") { shareBox = StudioShareItem(urls: [u]) }.font(.caption.weight(.semibold)).tint(Brand.accent)
+                                    Button("Поделиться / сохранить на телефон") { SharePresenter.present([u]) }.font(.caption.weight(.semibold)).tint(Brand.accent)
                                 } else {
                                     Button("Загрузить MP4 для просмотра (\(max(1, j.size / 1_000_000)) МБ)") { Task { await loadVideo(j.rawId) } }
                                         .font(.caption.weight(.semibold)).tint(Brand.accent)
@@ -264,7 +263,6 @@ struct AIShopStudioSheet: View {
             .navigationTitle("AI-Студия AIShop")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Закрыть") { dismiss() } } }
-            .sheet(item: $shareBox) { item in ShareURLsView(urls: item.urls) }
             .task {
                 await refreshJobs()
                 while !Task.isCancelled {

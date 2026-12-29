@@ -22,11 +22,9 @@ struct StudioTabView: View {
     @State private var downloadedURLs: [String: URL] = [:]
     @State private var cloudSaved: [String: String] = [:]
     @State private var loadingImages: Set<String> = []
-    @State private var shareBox: StudioTabShareBox?
-    @State private var fullImage: UIImage?
-    @State private var showFullImage = false
     @State private var players: [String: AVPlayer] = [:]
     @State private var sendTarget: StudioJobVM?
+    @State private var savingCloud: Set<String> = []
 
     var body: some View {
         NavigationStack {
@@ -111,7 +109,7 @@ struct StudioTabView: View {
 
                             if j.status == "done", j.kind == "image", j.hasFile {
                                 if let img = loadedImages[j.rawId] {
-                                    Button { fullImage = img; showFullImage = true } label: {
+                                    Button { ImageViewerPresenter.present(img) } label: {
                                         Image(uiImage: img).resizable().scaledToFit().clipShape(RoundedRectangle(cornerRadius: 10))
                                     }.buttonStyle(.plain)
                                 } else {
@@ -122,7 +120,7 @@ struct StudioTabView: View {
                             if j.status == "done", j.kind == "video", j.hasFile {
                                 if let u = downloadedURLs[j.rawId] {
                                     VideoPlayer(player: playerFor(j.rawId, url: u)).frame(height: 200).clipShape(RoundedRectangle(cornerRadius: 10))
-                                    Button("Поделиться / сохранить MP4") { shareBox = StudioTabShareBox(urls: [u]) }.font(.caption.weight(.semibold)).tint(Brand.accent)
+                                    Button("Поделиться / сохранить MP4") { SharePresenter.present([u]) }.font(.caption.weight(.semibold)).tint(Brand.accent)
                                 } else {
                                     Button("Загрузить видео для просмотра (\(max(1, j.size / 1_000_000)) МБ)") { Task { await loadVideo(j.rawId) } }
                                         .font(.caption.weight(.semibold)).tint(Brand.accent)
@@ -138,9 +136,14 @@ struct StudioTabView: View {
                                             .background(Brand.accent).clipShape(Capsule())
                                     }.buttonStyle(.plain)
 
-                                    Button(cloudSaved[j.rawId] == nil ? "В облако" : "В облаке ✓") { Task { await saveToCloud(j.rawId) } }
-                                        .font(.caption.weight(.semibold)).foregroundStyle(Brand.accent)
-                                        .disabled(cloudSaved[j.rawId] != nil)
+                                    Button { Task { await saveToCloud(j.rawId) } } label: {
+                                        HStack(spacing: 4) {
+                                            if savingCloud.contains(j.rawId) { ProgressView().scaleEffect(0.6).frame(width: 14, height: 14) }
+                                            Text(cloudSaved[j.rawId] == nil ? "В облако" : "В облаке ✓").font(.caption.weight(.semibold))
+                                        }
+                                    }
+                                    .foregroundStyle(Brand.accent)
+                                    .disabled(cloudSaved[j.rawId] != nil || savingCloud.contains(j.rawId))
                                     if j.kind == "image", downloadedURLs[j.rawId] != nil || loadedImages[j.rawId] != nil {
                                         Button("Поделиться") { shareImage(j.rawId) }.font(.caption.weight(.semibold)).foregroundStyle(Brand.accent)
                                     }
@@ -155,14 +158,10 @@ struct StudioTabView: View {
             .navigationTitle("AI-Студия")
             .navigationBarTitleDisplayMode(.inline)
             .refreshable { await refreshJobs() }
-            .sheet(item: $shareBox) { b in ShareURLsView(urls: b.urls) }
             .sheet(item: $sendTarget) { job in
                 StudioChatPickerSheet(job: job) { sid, text in
                     await sendToSelected(job: job, sessionId: sid, text: text)
                 }
-            }
-            .fullScreenCover(isPresented: $showFullImage) {
-                if let img = fullImage { FullScreenImageView(image: img) { showFullImage = false } }
             }
             .task {
                 await refreshJobs()
@@ -231,8 +230,16 @@ struct StudioTabView: View {
     }
 
     private func shareImage(_ id: String) {
-        guard let img = loadedImages[id], let u = writeTemp(data: img.pngData() ?? Data(), name: "\(id).png") else { return }
-        shareBox = StudioTabShareBox(urls: [u])
+        Task { @MainActor in
+            var data = downloadedURLs[id].flatMap { try? Data(contentsOf: $0) }
+            if data == nil, let img = loadedImages[id] { data = img.pngData() }
+            if data == nil { data = try? await app.api.downloadStudioFile(id: id, ext: "png") }
+            if let data, let u = writeTemp(data: data, name: "\(id).png") {
+                SharePresenter.present([u])
+            } else {
+                message = "Не удалось подготовить файл для отправки"
+            }
+        }
     }
 
     private func playerFor(_ id: String, url: URL) -> AVPlayer {
@@ -243,11 +250,13 @@ struct StudioTabView: View {
     }
 
     private func saveToCloud(_ id: String) async {
+        savingCloud.insert(id)
+        defer { savingCloud.remove(id) }
         do {
             let path = try await app.api.aiSaveCloud(id: id, folder: "AI-Студия")
             cloudSaved[id] = path
             message = "Сохранено в облако: \(path)"
-        } catch { message = "Облако: \(error.localizedDescription)" }
+        } catch { message = "Облако: ошибка — \(error.localizedDescription)" }
     }
 
     private func sendToSelected(job: StudioJobVM, sessionId: String, text: String) async -> (Bool, String) {
