@@ -58,7 +58,6 @@ struct ChatView: View {
     @State private var showNewTaskFromChat = false
     @State private var showReview = false
     @State private var showContextSheet = false
-    @State private var showVoiceNote = false
     @State private var showWebPreview = false
     @State private var showStudio = false
     @State private var mentionItems: [(path: String, name: String, isDir: Bool)] = []
@@ -398,9 +397,6 @@ struct ChatView: View {
                                    handoffText: makeHandoffText(), onNewSession: { sid in app.requestedSessionID = sid })
                     .environmentObject(app)
             }
-            .sheet(isPresented: $showVoiceNote) {
-                VoiceNoteSheet(onResult: { text, sendNow in handleVoiceResult(text, sendNow: sendNow) }).environmentObject(app)
-            }
             .sheet(isPresented: $showWebPreview) {
                 WebPreviewSheet(onScreenshot: { data in handlePreviewShot(data) })
             }
@@ -564,20 +560,6 @@ struct ChatView: View {
             }
         } else {
             Task { await uploadBytes(data, name: name, mime: mime) }
-        }
-    }
-
-    private func handleVoiceResult(_ text: String, sendNow: Bool) {
-        if sendNow {
-            draft = ""
-            inputFocused = false
-            requestScrollToBottom()
-            Task {
-                await vm.send(text: text, model: app.selectedModel, permissionMode: app.permissionMode, planMode: app.planMode, thinking: app.thinkingLevel, attachments: [], maxNotify: app.maxNotifyEnabled, steer: vm.isRunning)
-            }
-        } else {
-            draft = text
-            inputFocused = true
         }
     }
 
@@ -802,7 +784,6 @@ struct ChatView: View {
                             vm.promptExtras.save(sessionId: vm.sessionId)
                         } label: { Label(vm.promptExtras.swarmMode ? tr("Выключить рой", "Turn swarm off") : tr("Рой субагентов", "Swarm mode"), systemImage: "point.3.connected.trianglepath.dotted") }
                         Divider()
-                        Button { showVoiceNote = true } label: { Label("Голосовая заметка (расшифровка)", systemImage: "waveform.circle") }
                         Button { showWebPreview = true } label: { Label("Превью сайта + скриншот", systemImage: "safari") }
                         Button { showStudio = true } label: { Label("AI-студия (картинка / видео)", systemImage: "photo.artframe") }
                     } label: {
