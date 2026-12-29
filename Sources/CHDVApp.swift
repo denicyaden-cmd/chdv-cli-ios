@@ -71,6 +71,9 @@ struct MainTabsView: View {
             ModelsTabView()
                 .tabItem { Label(tr("Модели", "Models"), systemImage: "sparkles") }
                 .tag(2)
+            StudioTabView()
+                .tabItem { Label("Студия", systemImage: "photo.artframe") }
+                .tag(4)
             SettingsTabView()
                 .tabItem { Label(tr("Настройки", "Settings"), systemImage: "gearshape.fill") }
                 .tag(3)

@@ -155,6 +155,7 @@ struct SessionsTabView: View {
     @State private var renameText = ""
     @State private var deleteTarget: SessionVM?
     @State private var selectionMode = false
+    @State private var showGlobalSearch = false
     @State private var selectedIds: Set<String> = []
     @State private var confirmBulkDelete = false
     @State private var confirmArchiveAll = false
@@ -190,6 +191,7 @@ struct SessionsTabView: View {
         Group {
             if hSizeClass == .regular { ipadBody } else { phoneBody }
         }
+        .sheet(isPresented: $showGlobalSearch) { GlobalSearchSheet().environmentObject(app) }
         .task { await initialLoad() }
         .onAppear {
             Task { await store.refresh() }
@@ -365,6 +367,10 @@ struct SessionsTabView: View {
     private var toolbarContent: some ToolbarContent {
         ToolbarItem(placement: .topBarLeading) {
             Menu {
+                Button { showGlobalSearch = true } label: {
+                    Label("Поиск по сообщениям всех чатов", systemImage: "text.magnifyingglass")
+                }
+                Divider()
                 Button {
                     confirmArchiveAll = true
                 } label: {

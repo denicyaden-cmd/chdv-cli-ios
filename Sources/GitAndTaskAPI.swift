@@ -195,11 +195,6 @@ extension APIClient {
         return d.s("id")
     }
 
-    func uploadVoiceAudio(_ data: Data) async throws -> String {
-        let d = try await postRawTools(path: "/ai/transcribe", body: data, extHeader: "m4a")
-        return d.s("id")
-    }
-
     func aiJobs() async throws -> [StudioJobVM] {
         let d = try await toolsRequest(path: "/ai/jobs", method: "POST", body: [:])
         return d.arr("jobs").map { j in

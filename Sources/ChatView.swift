@@ -23,7 +23,6 @@ struct ChatView: View {
     @EnvironmentObject var app: AppState
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var vm: ChatViewModel
-    @StateObject private var dictation = DictationManager()
 
     @State private var draft = ""
     @FocusState private var inputFocused: Bool
@@ -39,7 +38,6 @@ struct ChatView: View {
     @State private var hasUnseenBelow = false
     @State private var scrollBottomRequests = 0
     @State private var scrollViewportH: CGFloat = 700
-    @State private var draftBeforeDictation = ""
     @State private var showModels = false
     @State private var showSettings = false
     @State private var confirmCompact = false
@@ -60,6 +58,8 @@ struct ChatView: View {
     @State private var showContextSheet = false
     @State private var showWebPreview = false
     @State private var showStudio = false
+    @State private var inlineGenCards: [InlineGenCard] = []
+    @State private var sessionMaxNotify: Bool = true
     @State private var mentionItems: [(path: String, name: String, isDir: Bool)] = []
     @State private var mentionQuery: String? = nil
     @State private var mentionTask: Task<Void, Never>? = nil
@@ -156,6 +156,9 @@ struct ChatView: View {
                                     .background(currentMatchId == entry.id ? Color.yellow.opacity(0.22) : (chatMatches.contains(entry.id) ? Color.yellow.opacity(0.08) : Color.clear))
                                     .clipShape(RoundedRectangle(cornerRadius: 8))
                             }
+                        }
+                        ForEach(inlineGenCards) { card in
+                            InlineGenCardRow(card: card, onClose: { inlineGenCards.removeAll { $0.id == card.id } })
                         }
                         Color.clear.frame(height: 4).id("bottom")
                             .background(GeometryReader { geo in
@@ -265,6 +268,7 @@ struct ChatView: View {
     private var chatMenu: some View {
         Menu {
             Button { withAnimation { showChatSearch = true } } label: { Label(tr("Поиск в чате", "Find in chat"), systemImage: "magnifyingglass") }
+            Button { toggleSessionNotify() } label: { Label(sessionMaxNotify ? "MAX-уведомления чата: вкл" : "MAX-уведомления чата: выкл", systemImage: sessionMaxNotify ? "bell.badge" : "bell.slash") }
             Divider()
             Button { showReview = true } label: { Label(tr("Проверить изменения", "Review changes"), systemImage: "plus.forwardslash.minus") }
             Button { showNewTaskFromChat = true } label: { Label(tr("Новая задача (ветка / среда)", "New task (branch / env)"), systemImage: "plus.bubble") }
@@ -337,15 +341,26 @@ struct ChatView: View {
             }
             .confirmationDialog("Что сделать с этим сообщением?", isPresented: editDialogPresented, titleVisibility: .visible) {
                 Button("Вставить в поле ввода") {
-                    if let c = editCandidate { draft = c.text }
+                    if let c = editCandidate {
+                        let text = c.text
+                        let refs = c.attachments
+                        Task {
+                            let files = await restoreAttachments(refs)
+                            draft = text
+                            attachments.append(contentsOf: files)
+                        }
+                    }
                     editCandidate = nil
                 }
                 Button("Откатить этот ход на сервере и изменить") {
                     if let c = editCandidate {
                         let text = c.text
+                        let refs = c.attachments
                         Task {
                             await vm.undoTurn(c.turnId)
+                            let files = await restoreAttachments(refs)
                             draft = text
+                            attachments.append(contentsOf: files)
                         }
                     }
                     editCandidate = nil
@@ -413,6 +428,11 @@ struct ChatView: View {
                 vm.sessionTitle = title
                 vm.onLocalNotify = { t, b in LocalNotifier.send(title: t, body: b) }
                 vm.start()
+                Task {
+                    if let d = try? await app.api.request(path: "/sessions/\(vm.sessionId)", timeout: 15) {
+                        if let b = d.dict("metadata")["max_notify"] as? Bool { sessionMaxNotify = b }
+                    }
+                }
                 if let initDraft = app.takeInitialDraft(sessionId: vm.sessionId) {
                     draft = initDraft.text
                     if initDraft.autoSend {
@@ -422,7 +442,6 @@ struct ChatView: View {
             }
             .onDisappear {
                 vm.stop()
-                dictation.stop()
             }
             .onChange(of: scenePhase) { _, newPhase in
                 if newPhase == .active {
@@ -443,15 +462,6 @@ struct ChatView: View {
                     for it in items { await handlePhoto(it) }
                     photoItems = []
                 }
-            }
-            .onChange(of: dictation.transcript) { _, t in
-                if dictation.isRecording || !t.isEmpty {
-                    let prefix = draftBeforeDictation.trimmingCharacters(in: .whitespacesAndNewlines)
-                    draft = prefix.isEmpty ? t : prefix + " " + t
-                }
-            }
-            .onChange(of: dictation.errorText) { _, e in
-                if let e, !e.isEmpty { vm.errorText = e }
             }
             .fileImporter(isPresented: $showFileImporter, allowedContentTypes: chatFileTypes, allowsMultipleSelection: true) { result in
                 switch result {
@@ -478,8 +488,12 @@ struct ChatView: View {
             }
         case "retry":
             let txt = item.text.isEmpty ? "Повтори предыдущее действие" : item.text
+            let refs = item.attachments
             requestScrollToBottom()
-            Task { await vm.send(text: txt, model: app.selectedModel, permissionMode: app.permissionMode, planMode: app.planMode, thinking: app.thinkingLevel, attachments: [], maxNotify: app.maxNotifyEnabled, steer: vm.isRunning) }
+            Task {
+                let files = await restoreAttachments(refs)
+                await vm.send(text: txt, model: app.selectedModel, permissionMode: app.permissionMode, planMode: app.planMode, thinking: app.thinkingLevel, attachments: files, maxNotify: app.maxNotifyEnabled, steer: vm.isRunning)
+            }
         default: break
         }
     }
@@ -563,6 +577,86 @@ struct ChatView: View {
         }
     }
 
+    private func restoreAttachments(_ refs: [MediaRef]) async -> [UploadedFile] {
+        var out: [UploadedFile] = []
+        for r in refs where !r.fileId.isEmpty {
+            if let res = try? await app.api.sessionMediaData(sessionId: vm.sessionId, fileId: r.fileId) {
+                let data = res.0
+                let mime = r.isImage ? (res.1.isEmpty ? "image/png" : res.1) : (res.1.isEmpty ? "application/octet-stream" : res.1)
+                out.append(UploadedFile(id: r.fileId, name: r.name, mimeType: mime, size: data.count, localData: r.isImage ? data : Data(), isImage: r.isImage))
+            }
+        }
+        return out
+    }
+
+    private func toggleSessionNotify() {
+        let next = !sessionMaxNotify
+        sessionMaxNotify = next
+        Task {
+            await app.api.tagSessionIOS(sessionId: vm.sessionId, maxNotify: next)
+            vm.noticeText = next ? "Уведомления MAX включены для этого чата" : "Уведомления MAX выключены для этого чата"
+        }
+    }
+
+    private func looksLikeVisualGen(_ raw: String) -> Bool {
+        let t = raw.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        let verbs = ["сгенерируй", "сгенерировать", "нарисуй", "создай лого", "сделай лого"]
+        let nouns = ["лого", "логотип", "картинк", "изображени", "иллюстрац", "постер", "обложк", "баннер", "аватар", "иконк"]
+        if verbs.contains(where: { t.contains($0) }) && nouns.contains(where: { t.contains($0) }) { return true }
+        if (t.contains("сгенерируй") || t.contains("создай видео")) && (t.contains("видео") || t.contains("ролик")) { return true }
+        return false
+    }
+
+    private func runInlineGen(_ rawPrompt: String) async {
+        let prompt = rawPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !prompt.isEmpty else { return }
+        let isVideo = prompt.lowercased().contains("видео") || prompt.lowercased().contains("ролик")
+        let cardId = UUID().uuidString
+        inlineGenCards.append(InlineGenCard(id: cardId, prompt: prompt, status: "running", detail: isVideo ? "Запуск видео на сервере (обычно 2–8 минут)…" : "Картинка генерируется на сервере (обычно до 1–2 минут)…"))
+        requestScrollToBottom()
+        func updateCard(_ st: String, _ detail: String) {
+            if let i = inlineGenCards.firstIndex(where: { $0.id == cardId }) {
+                inlineGenCards[i].status = st
+                inlineGenCards[i].detail = detail
+            }
+        }
+        do {
+            let jobId: String
+            if isVideo {
+                jobId = try await app.api.aiGenerateVideo(prompt: prompt, model: "kling-video-v3", duration: 5, aspect: "16:9")
+            } else {
+                jobId = try await app.api.aiGenerateImage(prompt: prompt, quality: "medium")
+            }
+            let maxTries = isVideo ? 300 : 120
+            var elapsed = 0
+            var doneJob: StudioJobVM? = nil
+            for _ in 0..<maxTries {
+                try? await Task.sleep(nanoseconds: 3_000_000_000)
+                elapsed += 3
+                let jobs = try await app.api.aiJobs()
+                let match = jobs.first(where: { $0.rawId == jobId }) ?? jobs.first(where: { $0.kind != "transcribe" && $0.prompt == prompt })
+                if let m = match {
+                    if m.status == "done" { doneJob = m; break }
+                    if m.status == "error" { throw ClientError(message: m.error.isEmpty ? "Ошибка генерации" : m.error) }
+                }
+                updateCard("running", isVideo ? "Видео рендерится… уже \(elapsed) с — можно продолжать работу в чате" : "Генерация идёт… прошло \(elapsed) с")
+            }
+            guard let job = doneJob else {
+                throw ClientError(message: "Генерация заняла слишком много времени — результат можно посмотреть во вкладке «Студия»")
+            }
+            let ext = job.kind == "video" ? "mp4" : "png"
+            let mime = job.kind == "video" ? "video/mp4" : "image/png"
+            updateCard("running", "Готово! Вставляю результат в этот чат…")
+            let data = try await app.api.downloadStudioFile(id: job.rawId, ext: ext)
+            let up = try await app.api.uploadFile(data: data, filename: "studio-\(job.rawId).\(ext)", mimeType: mime, onProgress: nil)
+            inlineGenCards.removeAll { $0.id == cardId }
+            requestScrollToBottom()
+            await vm.send(text: "Сгенерировано в чате: \(prompt)", model: app.selectedModel, permissionMode: app.permissionMode, planMode: app.planMode, thinking: app.thinkingLevel, attachments: [up], maxNotify: app.maxNotifyEnabled, steer: false)
+        } catch {
+            updateCard("error", "Ошибка: \(error.localizedDescription) (можно повторить или открыть вкладку «Студия»)")
+        }
+    }
+
     private func makeHandoffText() -> String {
         var lines: [String] = []
         let root = vm.workspaceRoot.isEmpty ? app.workspaceRoot : vm.workspaceRoot
@@ -635,6 +729,10 @@ struct ChatView: View {
         attachments = []
         inputFocused = false
         requestScrollToBottom()
+        if !steer, files.isEmpty, app.inChatGenEnabled, looksLikeVisualGen(text) {
+            Task { await runInlineGen(text) }
+            return
+        }
         Task {
             await vm.send(text: text, model: app.selectedModel, permissionMode: app.permissionMode, planMode: app.planMode, thinking: app.thinkingLevel, attachments: files, maxNotify: app.maxNotifyEnabled, steer: steer)
         }
@@ -786,6 +884,7 @@ struct ChatView: View {
                         Divider()
                         Button { showWebPreview = true } label: { Label("Превью сайта + скриншот", systemImage: "safari") }
                         Button { showStudio = true } label: { Label("AI-студия (картинка / видео)", systemImage: "photo.artframe") }
+                        Toggle("Генерировать прямо в чате по запросу", isOn: $app.inChatGenEnabled)
                     } label: {
                         Image(systemName: "plus")
                             .font(.system(size: 20, weight: .regular))
@@ -915,13 +1014,6 @@ struct ChatView: View {
 
                     Spacer(minLength: 2)
 
-                    Button { toggleDictation() } label: {
-                        Image(systemName: dictation.isRecording ? "stop.circle.fill" : "mic.fill")
-                            .font(.system(size: 19))
-                            .foregroundStyle(dictation.isRecording ? Color.red : Color.secondary)
-                    }
-                    .buttonStyle(.plain)
-
                     if vm.isRunning {
                         if sendWhileRunning == "steer" {
                             Button { submit(steer: false) } label: {
@@ -962,6 +1054,7 @@ struct ChatView: View {
                             }
                         }
                         .buttonStyle(.plain).disabled(!canSend)
+                            .keyboardShortcut(.return, modifiers: .command)
                     }
                 }
                 .padding(.horizontal, 12).padding(.bottom, 10).padding(.top, 2)
@@ -1110,16 +1203,6 @@ struct ChatView: View {
         .foregroundStyle(Color.secondary)
         .padding(.horizontal, 9).padding(.vertical, 5)
         .background(Color.secondary.opacity(0.10)).clipShape(Capsule())
-    }
-
-    private func toggleDictation() {
-        if dictation.isRecording {
-            draftBeforeDictation = ""
-            dictation.stop()
-        } else {
-            draftBeforeDictation = draft
-            dictation.toggle()
-        }
     }
 
     private func pasteImageFromClipboard() {

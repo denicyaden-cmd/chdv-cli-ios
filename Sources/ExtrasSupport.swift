@@ -1,7 +1,6 @@
 import Foundation
 import SwiftUI
 import UIKit
-import Speech
 import AVFoundation
 import CoreText
 import BackgroundTasks
@@ -114,88 +113,6 @@ struct ShareURLsView: UIViewControllerRepresentable {
         UIActivityViewController(activityItems: urls, applicationActivities: nil)
     }
     func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
-}
-
-@MainActor
-final class DictationManager: ObservableObject {
-    @Published var isRecording = false
-    @Published var transcript = ""
-    @Published var errorText: String?
-
-    private var engine: AVAudioEngine?
-    private var request: SFSpeechAudioBufferRecognitionRequest?
-    private var task: SFSpeechRecognitionTask?
-    private let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "ru-RU"))
-
-    func toggle() {
-        if isRecording { stop() } else { Task { await start() } }
-    }
-
-    func start() async {
-        errorText = nil
-        transcript = ""
-        let speechStatus = await withCheckedContinuation { (cont: CheckedContinuation<SFSpeechRecognizerAuthorizationStatus, Never>) in
-            SFSpeechRecognizer.requestAuthorization { cont.resume(returning: $0) }
-        }
-        guard speechStatus == .authorized else {
-            errorText = "Распознавание речи не разрешено. Разрешите его в Настройках iPhone (CHDV CLI → Речь)."
-            return
-        }
-        let micOK = await AVAudioApplication.requestRecordPermission()
-        guard micOK else {
-            errorText = "Микрофон не разрешён. Разрешите доступ к микрофону в Настройках iPhone."
-            return
-        }
-        guard let recognizer, recognizer.isAvailable else {
-            errorText = "Служба распознавания речи сейчас недоступна."
-            return
-        }
-
-        do {
-            let session = AVAudioSession.sharedInstance()
-            try session.setCategory(.record, mode: .measurement, options: .duckOthers)
-            try session.setActive(true, options: .notifyOthersOnDeactivation)
-
-            let eng = AVAudioEngine()
-            let req = SFSpeechAudioBufferRecognitionRequest()
-            req.shouldReportPartialResults = true
-            let input = eng.inputNode
-            let format = input.outputFormat(forBus: 0)
-            input.installTap(onBus: 0, bufferSize: 1024, format: format) { buf, _ in
-                req.append(buf)
-            }
-            try eng.start()
-            self.engine = eng
-            self.request = req
-
-            task = recognizer.recognitionTask(with: req) { [weak self] result, err in
-                Task { @MainActor [weak self] in
-                    guard let self else { return }
-                    if let r = result { self.transcript = r.bestTranscription.formattedString }
-                    if let err = err, self.isRecording {
-                        self.errorText = "Ошибка диктовки: \(err.localizedDescription)"
-                        self.stop()
-                    }
-                }
-            }
-            isRecording = true
-        } catch {
-            errorText = "Не удалось включить микрофон: \(error.localizedDescription)"
-            stop()
-        }
-    }
-
-    func stop() {
-        engine?.inputNode.removeTap(onBus: 0)
-        engine?.stop()
-        engine = nil
-        request?.endAudio()
-        request = nil
-        task?.cancel()
-        task = nil
-        isRecording = false
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
-    }
 }
 
 enum BackgroundRefresh {

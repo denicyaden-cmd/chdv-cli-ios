@@ -28,6 +28,7 @@ final class AppState: ObservableObject {
     @Published var themePreset: String { didSet { defaults.set(themePreset, forKey: "chdv.themePreset") } }
     @Published var pinnedSessionIDs: [String] { didSet { defaults.set(pinnedSessionIDs, forKey: "chdv.pinned") } }
     @Published var requestedSessionID: String?
+    @Published var inChatGenEnabled: Bool { didSet { defaults.set(inChatGenEnabled, forKey: "chdv.inChatGen") } }
     @Published var incomingDraft: IncomingDraft?
 
     @Published var models: [ModelOption] = []
@@ -127,6 +128,7 @@ final class AppState: ObservableObject {
             }
             DiagLog.add("миграция сервера приложения на https://ai.cherfam.ru")
         }
+        inChatGenEnabled = defaults.object(forKey: "chdv.inChatGen") as? Bool ?? true
         BackgroundRefresh.register()
         CrashLogger.install()
         DiagLog.add("запуск приложения v\(DiagLog.appVersion)")

@@ -400,6 +400,7 @@ final class ChatViewModel: NSObject, ObservableObject, URLSessionWebSocketDelega
             recomputeNow()
         case "turn.started", "turn.ended":
             let t = f.dict("turn")
+            Task { [weak self] in try? await Task.sleep(nanoseconds: 500_000_000); await self?.refreshPrompts() }
             let tid = t.s("turn_id")
             ensureTurn(tid, ordinal: t.i("ordinal"))
             if type == "turn.started" {
