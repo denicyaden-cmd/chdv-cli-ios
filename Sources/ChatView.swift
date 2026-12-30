@@ -392,7 +392,7 @@ struct ChatView: View {
             .fullScreenCover(isPresented: $showCamera) {
                 CameraPicker { image in
                     if let data = image.jpegData(compressionQuality: 0.85) {
-                        Task { await uploadBytes(data: data, name: "camera-\(Int(Date().timeIntervalSince1970)).jpg", mime: "image/jpeg") }
+                        Task { await uploadBytes(data, name: "camera-\(Int(Date().timeIntervalSince1970)).jpg", mime: "image/jpeg") }
                     }
                 }
                 .ignoresSafeArea()
