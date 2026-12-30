@@ -63,6 +63,8 @@ struct ChatView: View {
     @State private var chatMatchIdx = 0
     @State private var currentMatchId: String? = nil
     @State private var showGoalTools = false
+    @State private var showPlusSheet = false
+    @State private var showCamera = false
 
     @State private var editCandidate: ChatItem?
     @State private var undoCandidate: ChatItem?
@@ -372,6 +374,29 @@ struct ChatView: View {
             .sheet(isPresented: $showNewTaskFromChat) { NewTaskSheet(onCreated: { sid in app.requestedSessionID = sid }).environmentObject(app) }
             .sheet(isPresented: $showBashSheet) { BashTasksSheet(items: bashItems) }
             .sheet(isPresented: $showGoalTools) { GoalAndToolsSheet(sessionId: vm.sessionId, api: app.api) }
+            .sheet(isPresented: $showPlusSheet) {
+                ChatPlusSheet(
+                    permissionMode: $app.permissionMode,
+                    planMode: $app.planMode,
+                    swarmMode: Binding(get: { vm.promptExtras.swarmMode }, set: { v in
+                        vm.promptExtras.swarmMode = v
+                        vm.promptExtras.save(sessionId: vm.sessionId)
+                    }),
+                    inChatGen: $app.inChatGenEnabled,
+                    onCamera: { showCamera = true },
+                    onPhotos: { showPhotoLibrary = true },
+                    onFiles: { showFileImporter = true },
+                    onGoal: { showGoalTools = true }
+                ).environmentObject(app)
+            }
+            .fullScreenCover(isPresented: $showCamera) {
+                CameraPicker { image in
+                    if let data = image.jpegData(compressionQuality: 0.85) {
+                        Task { await uploadBytes(data: data, name: "camera-\(Int(Date().timeIntervalSince1970)).jpg", mime: "image/jpeg") }
+                    }
+                }
+                .ignoresSafeArea()
+            }
             .sheet(isPresented: $showGit) { GitProjectSheet(api: app.api, sessionId: vm.sessionId) }
             .sheet(isPresented: $showContextSheet) {
                 ContextHealthSheet(sessionId: vm.sessionId, api: app.api,
@@ -397,6 +422,7 @@ struct ChatView: View {
                 vm.sessionTitle = title
                 vm.onLocalNotify = { t, b in LocalNotifier.send(title: t, body: b) }
                 vm.start()
+                SessionReadTracker.markViewed(vm.sessionId)
                 Task {
                     if let d = try? await app.api.request(path: "/sessions/\(vm.sessionId)", timeout: 15) {
                         if let b = d.dict("metadata")["max_notify"] as? Bool { sessionMaxNotify = b }
@@ -416,7 +442,11 @@ struct ChatView: View {
                 if newPhase == .active {
                     if vm.connState != .online { vm.reconnectNow() }
                     pasteTick.toggle()
+                    if !vm.isRunning { SessionReadTracker.markViewed(vm.sessionId) }
                 }
+            }
+            .onChange(of: vm.isRunning) { _, running in
+                if !running { SessionReadTracker.markViewed(vm.sessionId) }
             }
             .onReceive(NotificationCenter.default.publisher(for: UIPasteboard.changedNotification)) { _ in
                 pasteTick.toggle()
@@ -829,21 +859,13 @@ struct ChatView: View {
     }
 
     private var plusMenu: some View {
-        PlusOptionsMenuView(
-            planMode: app.planMode,
-            swarmMode: vm.promptExtras.swarmMode,
-            inChatGen: app.inChatGenEnabled,
-            onFiles: { showFileImporter = true },
-            onPhotos: { showPhotoLibrary = true },
-            onGoal: { showGoalTools = true },
-            onTogglePlan: { app.planMode.toggle() },
-            onToggleSwarm: {
-                vm.promptExtras.swarmMode.toggle()
-                vm.promptExtras.save(sessionId: vm.sessionId)
-            },
-            onToggleGen: { app.inChatGenEnabled.toggle() }
-        )
-        .equatable()
+        Button { showPlusSheet = true } label: {
+            Image(systemName: "plus")
+                .font(.system(size: 20, weight: .regular))
+                .foregroundStyle(.primary)
+                .frame(width: 32, height: 32)
+        }
+        .buttonStyle(.plain)
     }
 
     private var statusPillsRow: some View {
@@ -1340,44 +1362,3 @@ private struct ChatOptionsMenuView: View, Equatable {
     }
 }
 
-private struct PlusOptionsMenuView: View, Equatable {
-    let planMode: Bool
-    let swarmMode: Bool
-    let inChatGen: Bool
-    let onFiles: () -> Void
-    let onPhotos: () -> Void
-    let onGoal: () -> Void
-    let onTogglePlan: () -> Void
-    let onToggleSwarm: () -> Void
-    let onToggleGen: () -> Void
-
-    static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.planMode == rhs.planMode && lhs.swarmMode == rhs.swarmMode && lhs.inChatGen == rhs.inChatGen
-    }
-
-    var body: some View {
-        Menu {
-            Button(action: onFiles) { Label(tr("Файлы", "Files"), systemImage: "paperclip") }
-            Button(action: onPhotos) { Label(tr("Фото из галереи", "Photos"), systemImage: "photo.on.rectangle") }
-            Divider()
-            Button(action: onTogglePlan) {
-                Label(planMode ? tr("Выключить план", "Turn plan off") : tr("Включить план", "Turn plan on"), systemImage: planMode ? "checkmark" : "pencil.line")
-            }
-            Button(action: onToggleSwarm) {
-                Label(swarmMode ? tr("Выключить рой", "Turn swarm off") : tr("Рой субагентов", "Swarm mode"), systemImage: swarmMode ? "checkmark" : "point.3.connected.trianglepath.dotted")
-            }
-            Button(action: onGoal) { Label(tr("Цель (Goal)", "Goal"), systemImage: "target") }
-            Divider()
-            Button(action: onToggleGen) {
-                Label("Генерировать прямо в чате по запросу", systemImage: inChatGen ? "checkmark.circle.fill" : "circle")
-            }
-        } label: {
-            Image(systemName: "plus")
-                .font(.system(size: 20, weight: .regular))
-                .foregroundStyle(.primary)
-                .frame(width: 32, height: 32)
-        }
-        .buttonStyle(.plain)
-        .transaction { $0.animation = nil }
-    }
-}

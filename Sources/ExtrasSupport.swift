@@ -154,3 +154,63 @@ enum BackgroundRefresh {
         try? BGTaskScheduler.shared.submit(req)
     }
 }
+
+
+enum SessionReadTracker {
+    private static let prefix = "chdv.sessionSeen."
+    private static let migrationKey = "chdv.sessionSeen.v182"
+
+    static func markViewed(_ sessionId: String, at date: Date = Date()) {
+        guard !sessionId.isEmpty else { return }
+        UserDefaults.standard.set(date.timeIntervalSince1970, forKey: prefix + sessionId)
+    }
+
+    static func seenAt(_ sessionId: String) -> Date? {
+        let t = UserDefaults.standard.double(forKey: prefix + sessionId)
+        return t > 0 ? Date(timeIntervalSince1970: t) : nil
+    }
+
+    static func isUnread(_ item: SessionVM) -> Bool {
+        guard !item.isRunning, !item.hasPending, let updated = item.updatedAtDate else { return false }
+        guard let seen = seenAt(item.id) else { return true }
+        return updated.timeIntervalSince(seen) > 1
+    }
+
+    static func migrateIfNeeded(_ items: [SessionVM]) {
+        let d = UserDefaults.standard
+        guard !d.bool(forKey: migrationKey) else { return }
+        let now = Date().timeIntervalSince1970
+        for it in items {
+            d.set(max(it.updatedAtDate?.timeIntervalSince1970 ?? 0, now), forKey: prefix + it.id)
+        }
+        d.set(true, forKey: migrationKey)
+    }
+}
+
+struct CameraPicker: UIViewControllerRepresentable {
+    let onImage: (UIImage) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeUIViewController(context: Context) -> UIImagePickerController {
+        let picker = UIImagePickerController()
+        picker.sourceType = UIImagePickerController.isSourceTypeAvailable(.camera) ? .camera : .photoLibrary
+        picker.delegate = context.coordinator
+        return picker
+    }
+
+    func updateUIViewController(_ uiViewController: UIImagePickerController, context: Context) {}
+
+    final class Coordinator: NSObject, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
+        let parent: CameraPicker
+        init(_ parent: CameraPicker) { self.parent = parent }
+        func imagePickerController(_ picker: UIImagePickerController, didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
+            if let img = info[.originalImage] as? UIImage { parent.onImage(img) }
+            parent.dismiss()
+        }
+        func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
+            parent.dismiss()
+        }
+    }
+}

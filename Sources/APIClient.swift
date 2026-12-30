@@ -47,6 +47,15 @@ struct SessionVM: Identifiable, Hashable {
         maxNotifyFlag = meta["max_notify"] as? Bool ?? true
     }
 
+    var isRunning: Bool { activity == "turn" || activity == "running" }
+    var hasPending: Bool { !pendingInteraction.isEmpty && pendingInteraction != "none" }
+    var updatedAtDate: Date? {
+        let f1 = ISO8601DateFormatter(); f1.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let d = f1.date(from: updatedAt) { return d }
+        let f2 = ISO8601DateFormatter(); f2.formatOptions = [.withInternetDateTime]
+        return f2.date(from: updatedAt)
+    }
+
     var displayTitle: String {
         let t = title.trimmingCharacters(in: .whitespacesAndNewlines)
         if !t.isEmpty { return t }

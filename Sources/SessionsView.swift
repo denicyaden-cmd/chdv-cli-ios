@@ -17,6 +17,7 @@ final class SessionsStore: ObservableObject {
             async let a = api.sessions(archived: false)
             async let b = api.sessions(archived: true)
             let (act, arch) = try await (a, b)
+            SessionReadTracker.migrateIfNeeded(act + arch)
             activeItems = act
             archivedItems = arch
             ChatCache.saveSessions(act, key: "active")
@@ -107,15 +108,18 @@ struct SessionRowView: View {
     let item: SessionVM
     var pinned: Bool = false
 
-    private var dotColor: Color {
-        if item.pendingInteraction != "none" && !item.pendingInteraction.isEmpty { return Color.orange }
-        if item.activity == "running" { return Brand.cyan }
-        return Brand.accent
+    private var dotColor: Color? {
+        if item.isRunning || item.hasPending { return Brand.accent }
+        if SessionReadTracker.isUnread(item) { return Brand.mint }
+        return nil
     }
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
-            Circle().fill(dotColor).frame(width: 8, height: 8).padding(.top, 6)
+            ZStack {
+                if let dot = dotColor { Circle().fill(dot).frame(width: 8, height: 8) }
+            }
+            .frame(width: 8, height: 8).padding(.top, 6)
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
                     Text(item.displayTitle).font(.subheadline.weight(.semibold)).foregroundStyle(.primary).lineLimit(2)
@@ -130,9 +134,9 @@ struct SessionRowView: View {
             Spacer(minLength: 6)
             VStack(alignment: .trailing, spacing: 4) {
                 Text(TimeText.fromISO(item.updatedAt)).font(.caption2).foregroundStyle(.secondary)
-                if item.pendingInteraction != "none" && !item.pendingInteraction.isEmpty {
+                if item.hasPending {
                     Text(tr("Ждёт ответа", "Needs reply")).font(.caption2.weight(.medium)).foregroundStyle(.orange)
-                } else if item.activity == "running" {
+                } else if item.isRunning {
                     Text(tr("Думает…", "Thinking…")).font(.caption2).foregroundStyle(Brand.cyan)
                 }
             }

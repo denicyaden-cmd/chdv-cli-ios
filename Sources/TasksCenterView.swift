@@ -16,13 +16,13 @@ final class TasksCenterStore: ObservableObject {
     let api: APIClient
     init(api: APIClient) { self.api = api }
 
-    var runningCount: Int { items.filter { $0.session.activity == "running" }.count }
+    var runningCount: Int { items.filter { $0.session.isRunning }.count }
     var waitingCount: Int { items.filter { !$0.pending.isEmpty }.count }
 
     func refresh() async {
         do {
             let all = try await api.sessions(archived: false)
-            let candidates = all.filter { $0.activity == "running" || ($0.pendingInteraction != "none" && !$0.pendingInteraction.isEmpty) }
+            let candidates = all.filter { $0.isRunning || $0.hasPending }
             var cards: [TaskSessionCard] = []
             for s in candidates {
                 let pend = (try? await api.pendingInteractionsList(sessionId: s.id)) ?? []
@@ -164,7 +164,7 @@ struct TasksCenterView: View {
                                         .background(Brand.accent.opacity(0.15)).foregroundStyle(Brand.accent).clipShape(Capsule())
                                 }.buttonStyle(.plain)
                                 Spacer()
-                                if card.session.activity == "running" {
+                                if card.session.isRunning {
                                     Button { Task { await store.stopSession(card.id) } } label: {
                                         Label("Стоп", systemImage: "stop.circle")
                                             .font(.caption.weight(.medium)).foregroundStyle(.red)
