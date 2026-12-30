@@ -244,6 +244,21 @@ final class APIClient: @unchecked Sendable {
         }
     }
 
+    func reloginIfPossible() async -> Bool {
+        guard let u = KeychainStore.read(account: "gate_user"),
+              let p = KeychainStore.read(account: "gate_pass") else { return false }
+        let saved = cookieHeader
+        do {
+            try await login(user: u, password: p)
+            DiagLog.add("relogin: cookie обновлён")
+            return true
+        } catch {
+            cookieHeader = saved
+            DiagLog.add("relogin: не удалось — \(error.localizedDescription)")
+            return false
+        }
+    }
+
     func clearAuth() {
         KeychainStore.delete(account: "gate_cookie")
         for c in cookieStore.cookies ?? [] where c.name == "chdv_gate" { cookieStore.deleteCookie(c) }

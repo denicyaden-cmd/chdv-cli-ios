@@ -7,6 +7,15 @@ enum MarkdownBlock {
     case table(headers: [String], rows: [[String]])
     case image(url: String)
     case paragraph(String)
+    case list(ordered: Bool, start: Int, items: [MarkdownListItem])
+    case quote(String)
+    case divider
+}
+
+struct MarkdownListItem {
+    let level: Int
+    let marker: String
+    let text: String
 }
 
 private final class MarkdownBlocksBox { let blocks: [MarkdownBlock]; init(_ b: [MarkdownBlock]) { self.blocks = b } }
@@ -74,6 +83,57 @@ enum RichMarkdownParser {
                 continue
             }
 
+            if isDivider(trimmed) {
+                flushParagraph()
+                blocks.append(.divider)
+                i += 1
+                continue
+            }
+
+            if trimmed.hasPrefix(">") {
+                flushParagraph()
+                var quoteLines: [String] = []
+                while i < lines.count {
+                    let q = lines[i].trimmingCharacters(in: .whitespaces)
+                    guard q.hasPrefix(">") else { break }
+                    var body = String(q.dropFirst())
+                    if body.hasPrefix(" ") { body.removeFirst() }
+                    quoteLines.append(body)
+                    i += 1
+                }
+                blocks.append(.quote(quoteLines.joined(separator: "\n")))
+                continue
+            }
+
+            if let first = parseListItem(lines[i]) {
+                flushParagraph()
+                let ordered = first.ordered
+                let start = first.number
+                var items: [MarkdownListItem] = []
+                var nextNumber = start
+                while i < lines.count {
+                    guard let li = parseListItem(lines[i]) else {
+                        if let last = items.last, !lines[i].trimmingCharacters(in: .whitespaces).isEmpty, lines[i].hasPrefix("  ") || lines[i].hasPrefix("\t") {
+                            items[items.count - 1] = MarkdownListItem(level: last.level, marker: last.marker, text: last.text + " " + lines[i].trimmingCharacters(in: .whitespaces))
+                            i += 1
+                            continue
+                        }
+                        break
+                    }
+                    var marker: String
+                    if li.ordered {
+                        marker = "\(nextNumber)."
+                        nextNumber += 1
+                    } else {
+                        marker = li.level == 0 ? "•" : (li.level == 1 ? "◦" : "▪")
+                    }
+                    items.append(MarkdownListItem(level: li.level, marker: marker, text: li.text))
+                    i += 1
+                }
+                blocks.append(.list(ordered: ordered, start: start, items: items))
+                continue
+            }
+
             paragraph.append(line)
             i += 1
         }
@@ -86,6 +146,36 @@ enum RichMarkdownParser {
         let hashes = s.prefix { $0 == "#" }.count
         guard hashes >= 1, hashes <= 6, s.count > hashes else { return false }
         return s[s.index(s.startIndex, offsetBy: hashes)] == " "
+    }
+
+    private static func isDivider(_ s: String) -> Bool {
+        let t = s.replacingOccurrences(of: " ", with: "")
+        guard t.count >= 3, let first = t.first, first == "-" || first == "*" || first == "_" else { return false }
+        return t.allSatisfy { $0 == first }
+    }
+
+    private static func parseListItem(_ line: String) -> (ordered: Bool, number: Int, level: Int, text: String)? {
+        var s = line
+        var spaces = 0
+        while let f = s.first, f == " " || f == "\t" {
+            spaces += (f == "\t" ? 4 : 1)
+            s.removeFirst()
+        }
+        guard !s.isEmpty else { return nil }
+        let level = min(3, spaces / 2)
+        if s.hasPrefix("- ") || s.hasPrefix("* ") || s.hasPrefix("+ ") {
+            let text = String(s.dropFirst(2)).trimmingCharacters(in: .whitespaces)
+            return (false, 0, level, text)
+        }
+        let digits = s.prefix { $0.isNumber }
+        if !digits.isEmpty, digits.count <= 3 {
+            let rest = s.dropFirst(digits.count)
+            if rest.hasPrefix(". ") || rest.hasPrefix(") ") {
+                let text = String(rest.dropFirst(2)).trimmingCharacters(in: .whitespaces)
+                return (true, Int(digits) ?? 1, level, text)
+            }
+        }
+        return nil
     }
 
     private static func isTableSeparator(_ s: String) -> Bool {
@@ -106,23 +196,30 @@ enum RichMarkdownParser {
         return String(s[close.upperBound..<s.index(before: s.endIndex)])
     }
 
-    static func inlineAttributed(_ text: String) -> AttributedString {
-        guard let base = try? NSAttributedString(markdown: text, options: AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)) else {
+    static func inlineAttributed(_ text: String, fontSize: CGFloat = 16) -> AttributedString {
+        let opts = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+        guard var a = try? AttributedString(markdown: text, options: opts) else {
             return AttributedString(text)
         }
-        let mutable = NSMutableAttributedString(attributedString: base)
-        let a = AttributedString(base)
+        var codeRanges: [Range<AttributedString.Index>] = []
+        var linkRanges: [Range<AttributedString.Index>] = []
         for run in a.runs {
-            let nsr = NSRange(run.range, in: a)
-            guard nsr.length > 0, NSMaxRange(nsr) <= mutable.length else { continue }
             if run.inlinePresentationIntent?.contains(.code) == true {
-                mutable.addAttribute(.backgroundColor, value: UIColor.secondarySystemFill, range: nsr)
-                mutable.addAttribute(.foregroundColor, value: UIColor.label, range: nsr)
+                codeRanges.append(run.range)
             } else if run.link != nil {
-                mutable.addAttribute(.foregroundColor, value: UIColor(red: 0.0, green: 0.82, blue: 0.98, alpha: 1), range: nsr)
+                linkRanges.append(run.range)
             }
         }
-        return AttributedString(mutable)
+        for r in codeRanges {
+            a[r].font = .system(size: max(10, fontSize - 2), design: .monospaced)
+            a[r].foregroundColor = Brand.cyan
+            a[r].backgroundColor = Color.white.opacity(0.08)
+        }
+        for r in linkRanges {
+            a[r].foregroundColor = Brand.cyan
+            a[r].underlineStyle = .single
+        }
+        return a
     }
 
     private static let keywords: Set<String> = [
@@ -267,13 +364,13 @@ struct MarkdownTextView: View {
     let text: String
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 11) {
+        VStack(alignment: .leading, spacing: 9) {
             ForEach(Array(RichMarkdownParser.parse(text).enumerated()), id: \.offset) { _, block in
                 switch block {
                 case .code(let lang, let body):
                     CodeBlockView(code: body, language: lang)
                 case .heading(let level, let t):
-                    Text(RichMarkdownParser.inlineAttributed(t))
+                    Text(RichMarkdownParser.inlineAttributed(t, fontSize: (level <= 1 ? 21 : (level == 2 ? 18 : 16)) * fontScale))
                         .font(.system(size: (level <= 1 ? 21 : (level == 2 ? 18 : 16)) * fontScale, weight: .bold))
                         .foregroundStyle(.primary)
                         .textSelection(.enabled)
@@ -293,11 +390,44 @@ struct MarkdownTextView: View {
                     } else {
                         Text(url).font(.caption2).foregroundStyle(.secondary)
                     }
+                case .list(_, _, let items):
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(Array(items.enumerated()), id: \.offset) { _, it in
+                            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                                Text(it.marker)
+                                    .font(.system(size: 15 * fontScale, weight: .regular, design: paraDesign))
+                                    .foregroundStyle(.secondary)
+                                    .frame(minWidth: 16, alignment: .leading)
+                                Text(RichMarkdownParser.inlineAttributed(it.text, fontSize: 15 * fontScale))
+                                    .font(.system(size: 15 * fontScale, weight: .regular, design: paraDesign))
+                                    .foregroundStyle(.primary)
+                                    .lineSpacing(3.5)
+                                    .textSelection(.enabled)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            .padding(.leading, CGFloat(it.level) * 14)
+                        }
+                    }
+                    .padding(.leading, 2)
+                case .quote(let t):
+                    HStack(alignment: .top, spacing: 8) {
+                        RoundedRectangle(cornerRadius: 1.5)
+                            .fill(Brand.cyan.opacity(0.55))
+                            .frame(width: 3)
+                        Text(RichMarkdownParser.inlineAttributed(t, fontSize: 15 * fontScale))
+                            .font(.system(size: 15 * fontScale, weight: .regular, design: paraDesign))
+                            .foregroundStyle(.secondary)
+                            .lineSpacing(3.5)
+                            .textSelection(.enabled)
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                case .divider:
+                    Rectangle().fill(Color.white.opacity(0.12)).frame(height: 1).padding(.vertical, 2)
                 case .paragraph(let t):
-                    Text(RichMarkdownParser.inlineAttributed(t))
-                        .font(.system(size: 16 * fontScale, weight: .regular, design: paraDesign))
+                    Text(RichMarkdownParser.inlineAttributed(t, fontSize: 15.5 * fontScale))
+                        .font(.system(size: 15.5 * fontScale, weight: .regular, design: paraDesign))
                         .foregroundStyle(.primary)
-                        .lineSpacing(5.5)
+                        .lineSpacing(4.5)
                         .textSelection(.enabled)
                 }
             }

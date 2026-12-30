@@ -127,23 +127,13 @@ struct BubbleAttachmentsView: View {
 struct FullScreenImageView: View {
     let image: UIImage
     let onClose: () -> Void
-    @State private var scale: CGFloat = 1.0
-    @State private var lastScale: CGFloat = 1.0
     @State private var shareURL: URL?
 
     var body: some View {
         ZStack(alignment: .top) {
             Color.black.ignoresSafeArea()
-            Image(uiImage: image)
-                .resizable().scaledToFit()
-                .scaleEffect(scale)
-                .gesture(MagnificationGesture().onChanged { v in
-                    scale = min(6.0, max(0.8, lastScale * v))
-                }.onEnded { _ in lastScale = scale })
-                .onTapGesture(count: 2) {
-                    withAnimation { scale = scale > 1.05 ? 1.0 : 2.0; lastScale = scale }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            ZoomableImageView(image: image)
+                .ignoresSafeArea()
             HStack {
                 if let shareURL {
                     ShareLink(item: shareURL) {
@@ -165,6 +155,81 @@ struct FullScreenImageView: View {
             try? image.pngData()?.write(to: u)
             shareURL = u
         }
+    }
+}
+
+struct ZoomableImageView: UIViewRepresentable {
+    let image: UIImage
+
+    func makeUIView(context: Context) -> ZoomScrollView {
+        let sv = ZoomScrollView()
+        sv.backgroundColor = .clear
+        sv.showsHorizontalScrollIndicator = false
+        sv.showsVerticalScrollIndicator = false
+        sv.bouncesZoom = true
+        sv.minimumZoomScale = 1
+        sv.maximumZoomScale = 6
+        sv.delegate = context.coordinator
+        let iv = UIImageView(image: image)
+        iv.contentMode = .scaleAspectFit
+        iv.isUserInteractionEnabled = true
+        sv.imageView = iv
+        sv.addSubview(iv)
+        context.coordinator.scrollView = sv
+        let doubleTap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleDoubleTap(_:)))
+        doubleTap.numberOfTapsRequired = 2
+        sv.addGestureRecognizer(doubleTap)
+        return sv
+    }
+
+    func updateUIView(_ uiView: ZoomScrollView, context: Context) {}
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    final class Coordinator: NSObject, UIScrollViewDelegate {
+        weak var scrollView: ZoomScrollView?
+
+        func viewForZooming(in scrollView: UIScrollView) -> UIView? {
+            (scrollView as? ZoomScrollView)?.imageView
+        }
+
+        func scrollViewDidZoom(_ scrollView: UIScrollView) {
+            (scrollView as? ZoomScrollView)?.centerContent()
+        }
+
+        @objc func handleDoubleTap(_ g: UITapGestureRecognizer) {
+            guard let sv = scrollView else { return }
+            if sv.zoomScale > 1.05 {
+                sv.setZoomScale(1, animated: true)
+            } else {
+                let pt = g.location(in: sv.imageView)
+                let size = sv.bounds.size
+                let w = size.width / 2.5
+                let h = size.height / 2.5
+                sv.zoom(to: CGRect(x: pt.x - w / 2, y: pt.y - h / 2, width: w, height: h), animated: true)
+            }
+        }
+    }
+}
+
+final class ZoomScrollView: UIScrollView {
+    var imageView: UIImageView?
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard let iv = imageView else { return }
+        if zoomScale == 1, iv.frame.size != bounds.size {
+            iv.frame = bounds
+            contentSize = bounds.size
+        }
+        centerContent()
+    }
+
+    func centerContent() {
+        guard let iv = imageView else { return }
+        let offsetX = max((bounds.width - contentSize.width) / 2, 0)
+        let offsetY = max((bounds.height - contentSize.height) / 2, 0)
+        iv.center = CGPoint(x: contentSize.width / 2 + offsetX, y: contentSize.height / 2 + offsetY)
     }
 }
 

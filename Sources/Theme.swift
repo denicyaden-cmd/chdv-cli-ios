@@ -78,6 +78,8 @@ enum Brand {
     static var card: Color { Color(hex: palette.card) }
     static var codeBg: Color { Color(hex: palette.codeBg) }
     static let border = Color.white.opacity(0.10)
+    static let statusRunning = Color(hex: "1A8CFF")
+    static let statusUnread = Color(hex: "34C759")
 }
 
 extension Dictionary where Key == String, Value == Any {

@@ -109,8 +109,8 @@ struct SessionRowView: View {
     var pinned: Bool = false
 
     private var dotColor: Color? {
-        if item.isRunning || item.hasPending { return Brand.accent }
-        if SessionReadTracker.isUnread(item) { return Brand.mint }
+        if item.isRunning || item.hasPending { return Brand.statusRunning }
+        if SessionReadTracker.isUnread(item) { return Brand.statusUnread }
         return nil
     }
 

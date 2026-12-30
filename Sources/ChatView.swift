@@ -440,7 +440,7 @@ struct ChatView: View {
             }
             .onChange(of: scenePhase) { _, newPhase in
                 if newPhase == .active {
-                    if vm.connState != .online { vm.reconnectNow() }
+                    vm.onForeground()
                     pasteTick.toggle()
                     if !vm.isRunning { SessionReadTracker.markViewed(vm.sessionId) }
                 }

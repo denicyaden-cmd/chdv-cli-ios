@@ -159,6 +159,8 @@ final class ChatViewModel: NSObject, ObservableObject, URLSessionWebSocketDelega
     private var noticeTask: Task<Void, Never>?
     private var userStopped = false
     private var reconnectDelay: UInt64 = 1_500_000_000
+    private var lastActivity = Date()
+    private var reconnectAttempts = 0
     private let bootTime = Date()
     private var activeTurnSinceBoot = false
     private var didTagSession = false
@@ -268,7 +270,32 @@ final class ChatViewModel: NSObject, ObservableObject, URLSessionWebSocketDelega
         reconnectTask?.cancel()
         reconnectTask = nil
         reconnectDelay = 1_500_000_000
+        reconnectAttempts = 0
         userStopped = false
+        Task { [weak self] in
+            guard let self else { return }
+            if await self.api.reloginIfPossible() {
+                DiagLog.add("WS: сессия входа обновлена перед переподключением")
+            }
+            guard !self.userStopped else { return }
+            self.connect()
+        }
+    }
+
+    func onForeground() {
+        let stale = Date().timeIntervalSince(lastActivity) > 25
+        if connState != .online || stale {
+            reconnectNow()
+        }
+        Task { await refreshPrompts() }
+    }
+
+    private func forceReconnect() {
+        guard !userStopped else { return }
+        DiagLog.add("WS: принудительное переподключение (таймаут сокета)")
+        reconnectTask?.cancel()
+        reconnectTask = nil
+        reconnectDelay = 1_500_000_000
         connect()
     }
 
@@ -295,6 +322,7 @@ final class ChatViewModel: NSObject, ObservableObject, URLSessionWebSocketDelega
             let task = session.webSocketTask(with: req)
             wsSession = session
             wsTask = task
+            lastActivity = Date()
             task.resume()
             DiagLog.add("WS: подключение к \(sessionId.prefix(18))")
 
@@ -311,11 +339,25 @@ final class ChatViewModel: NSObject, ObservableObject, URLSessionWebSocketDelega
                 }
             }
 
-            pingTask = Task { [weak task] in
+            pingTask = Task { [weak self, weak task] in
                 while !Task.isCancelled {
-                    try? await Task.sleep(nanoseconds: 20_000_000_000)
-                    guard !Task.isCancelled else { return }
-                    task?.sendPing { _ in }
+                    try? await Task.sleep(nanoseconds: 15_000_000_000)
+                    guard !Task.isCancelled, let self, let task else { return }
+                    if Date().timeIntervalSince(self.lastActivity) > 45 {
+                        self.forceReconnect()
+                        return
+                    }
+                    task.sendPing { [weak self] err in
+                        Task { @MainActor in
+                            guard let self else { return }
+                            if let err {
+                                DiagLog.add("WS: ping ошибка — \(err.localizedDescription)")
+                                self.forceReconnect()
+                            } else {
+                                self.lastActivity = Date()
+                            }
+                        }
+                    }
                 }
             }
 
@@ -348,14 +390,20 @@ final class ChatViewModel: NSObject, ObservableObject, URLSessionWebSocketDelega
     private func scheduleReconnect() {
         guard !userStopped, reconnectTask == nil else { return }
         connState = .offline
+        reconnectAttempts += 1
+        let attempt = reconnectAttempts
         let delay = reconnectDelay
         reconnectDelay = min(10_000_000_000, reconnectDelay * 2)
-        DiagLog.add("WS: переподключение через \(Int(delay / 1_000_000_000)) с")
+        DiagLog.add("WS: переподключение через \(Int(delay / 1_000_000_000)) с (попытка \(attempt))")
         reconnectTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: delay)
             guard !Task.isCancelled, let self, !self.userStopped else { return }
             self.reconnectTask = nil
             self.reconnectDelay = 1_500_000_000
+            if attempt >= 2, await self.api.reloginIfPossible() {
+                DiagLog.add("WS: сессия входа обновлена (попытка \(attempt))")
+            }
+            guard !self.userStopped else { return }
             self.connect()
         }
     }
@@ -383,6 +431,8 @@ final class ChatViewModel: NSObject, ObservableObject, URLSessionWebSocketDelega
 
     private func handleFrame(_ f: [String: Any]) {
         connState = .online
+        lastActivity = Date()
+        reconnectAttempts = 0
         let type = f.s("type")
         switch type {
         case "ping":
