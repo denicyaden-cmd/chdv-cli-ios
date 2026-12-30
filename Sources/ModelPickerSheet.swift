@@ -3,6 +3,25 @@ struct ModelPickerSheet: View {
     @EnvironmentObject var app: AppState
     @Environment(\.dismiss) private var dismiss
 
+    private var grouped: [(vendor: String, items: [ModelOption])] {
+        var dict: [String: [ModelOption]] = [:]
+        for m in app.models { dict[ModelMetaStore.vendorName(for: m), default: []].append(m) }
+        return dict.keys.sorted().map { ($0, dict[$0] ?? []) }
+    }
+
+    private func emblem(_ m: ModelOption, size: CGFloat) -> some View {
+        let vendor = ModelMetaStore.vendor(for: m)
+        return ZStack {
+            Circle().fill(Color(hex: vendor.color).opacity(0.22))
+            if !vendor.icon.isEmpty {
+                Image(vendor.icon).resizable().interpolation(.high).scaledToFit().frame(width: size * 0.62, height: size * 0.62)
+            } else {
+                Image(systemName: "cube.fill").font(.caption).foregroundStyle(Color(hex: vendor.color))
+            }
+        }
+        .frame(width: size, height: size)
+    }
+
     var body: some View {
         NavigationStack {
             List {
@@ -16,19 +35,26 @@ struct ModelPickerSheet: View {
                         if app.selectedModel.isEmpty { Image(systemName: "checkmark").foregroundStyle(Brand.mint) }
                     }
                 }
-                Section(header: Text("Доступные модели")) {
-                    ForEach(app.models) { m in
-                        Button {
-                            app.selectedModel = m.alias
-                            dismiss()
-                        } label: {
-                            HStack(alignment: .top) {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(m.display).font(.subheadline).foregroundStyle(.primary)
-                                    Text(m.alias).font(.caption2).foregroundStyle(.secondary)
+                ForEach(grouped, id: \.vendor) { group in
+                    Section(header: HStack(spacing: 6) {
+                        let v = ModelMetaStore.vendor(byName: group.vendor)
+                        if !v.icon.isEmpty { Image(v.icon).resizable().scaledToFit().frame(width: 18, height: 18) }
+                        Text(group.vendor)
+                    }) {
+                        ForEach(group.items) { m in
+                            Button {
+                                app.selectedModel = m.alias
+                                dismiss()
+                            } label: {
+                                HStack(alignment: .center, spacing: 10) {
+                                    emblem(m, size: 30)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(m.display).font(.subheadline).foregroundStyle(.primary)
+                                        Text(m.alias).font(.caption2).foregroundStyle(.secondary)
+                                    }
+                                    Spacer()
+                                    if app.selectedModel == m.alias { Image(systemName: "checkmark").foregroundStyle(Brand.mint) }
                                 }
-                                Spacer()
-                                if app.selectedModel == m.alias { Image(systemName: "checkmark").foregroundStyle(Brand.mint) }
                             }
                         }
                     }

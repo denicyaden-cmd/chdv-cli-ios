@@ -264,12 +264,19 @@ enum QuickLookPresenter {
 }
 
 
+extension Notification.Name {
+    static let chdvMediaViewerOpened = Notification.Name("chdv.mediaViewerOpened")
+    static let chdvMediaViewerClosed = Notification.Name("chdv.mediaViewerClosed")
+}
+
 enum ImageViewerPresenter {
     static func present(_ image: UIImage) {
         DispatchQueue.main.async {
             guard let top = QuickLookPresenter.topViewController() else { return }
+            NotificationCenter.default.post(name: .chdvMediaViewerOpened, object: nil)
             let host = UIHostingController(rootView: FullScreenImageView(image: image, onClose: {
                 UIViewController.currentTop()?.dismiss(animated: true)
+                NotificationCenter.default.post(name: .chdvMediaViewerClosed, object: nil)
             }))
             host.modalPresentationStyle = .fullScreen
             host.view.backgroundColor = .black

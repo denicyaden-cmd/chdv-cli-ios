@@ -25,6 +25,7 @@ struct StudioTabView: View {
     @State private var players: [String: AVPlayer] = [:]
     @State private var sendTarget: StudioJobVM?
     @State private var savingCloud: Set<String> = []
+    @FocusState private var promptFocused: Bool
 
     var body: some View {
         NavigationStack {
@@ -34,7 +35,7 @@ struct StudioTabView: View {
                         Text("Картинка").tag("image")
                         Text("Видео").tag("video")
                     }.pickerStyle(.segmented)
-                    TextEditor(text: $prompt).frame(minHeight: 90).overlay(alignment: .topLeading) {
+                    TextEditor(text: $prompt).frame(minHeight: 90).focused($promptFocused).overlay(alignment: .topLeading) {
                         if prompt.isEmpty {
                             Text(mode == "image" ? "Опиши логотип, обложку или картинку…" : "Опиши сцену и движение ролика…")
                                 .foregroundStyle(.secondary).padding(.top, 8).allowsHitTesting(false)
@@ -157,6 +158,16 @@ struct StudioTabView: View {
             }
             .navigationTitle("AI-Студия")
             .navigationBarTitleDisplayMode(.inline)
+            .scrollDismissesKeyboard(.immediately)
+            .simultaneousGesture(TapGesture().onEnded { promptFocused = false })
+            .onChange(of: mode) { _, _ in promptFocused = false }
+            .onDisappear { promptFocused = false }
+            .toolbar {
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("Готово") { promptFocused = false }
+                }
+            }
             .refreshable { await refreshJobs() }
             .sheet(item: $sendTarget) { job in
                 StudioChatPickerSheet(job: job) { sid, text in
@@ -175,6 +186,7 @@ struct StudioTabView: View {
     }
 
     private func startGen() async {
+        promptFocused = false
         busy = true
         message = ""
         do {

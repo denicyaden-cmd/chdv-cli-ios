@@ -107,8 +107,10 @@ final class SessionsStore: ObservableObject {
 struct SessionRowView: View {
     let item: SessionVM
     var pinned: Bool = false
+    @State private var readTick = 0
 
     private var dotColor: Color? {
+        let _ = readTick
         if item.isRunning || item.hasPending { return Brand.statusRunning }
         if SessionReadTracker.isUnread(item) { return Brand.statusUnread }
         return nil
@@ -120,6 +122,9 @@ struct SessionRowView: View {
                 if let dot = dotColor { Circle().fill(dot).frame(width: 8, height: 8) }
             }
             .frame(width: 8, height: 8).padding(.top, 6)
+            .onReceive(NotificationCenter.default.publisher(for: .chdvSessionReadChanged)) { note in
+                if let sid = note.object as? String, sid == item.id { readTick += 1 }
+            }
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
                     Text(item.displayTitle).font(.subheadline.weight(.semibold)).foregroundStyle(.primary).lineLimit(2)
@@ -209,6 +214,9 @@ struct SessionsTabView: View {
         .onChange(of: app.incomingDraft) { _, draft in
             guard let draft else { return }
             Task { await handleIncoming(draft) }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .chdvSessionsRefresh)) { _ in
+            Task { await store.refresh() }
         }
         .alert("Переименовать сессию", isPresented: Binding(get: { renameTarget != nil }, set: { if !$0 { renameTarget = nil } })) {
             TextField(tr("Новое название", "New title"), text: $renameText)

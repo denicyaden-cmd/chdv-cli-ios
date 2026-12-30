@@ -135,6 +135,8 @@ final class ChatViewModel: NSObject, ObservableObject, URLSessionWebSocketDelega
     @Published var hasMoreTurns = false
     @Published var loadingOlder = false
     @Published var connState: ConnState = .connecting
+    @Published var suppressConnBanner = false
+    @Published var compacting = false
     @Published var errorText: String?
     @Published var noticeText: String?
     @Published var queuedPrompts: [PromptItemInfo] = []
@@ -280,6 +282,13 @@ final class ChatViewModel: NSObject, ObservableObject, URLSessionWebSocketDelega
             guard !self.userStopped else { return }
             self.connect()
         }
+    }
+
+    var liveStatusText: String? {
+        if !pending.isEmpty { return "Ждёт твоего ответа" }
+        if compacting { return "Сжатие контекста…" }
+        if isRunning { return "Обработка запроса…" }
+        return nil
     }
 
     func onForeground() {
@@ -431,6 +440,7 @@ final class ChatViewModel: NSObject, ObservableObject, URLSessionWebSocketDelega
 
     private func handleFrame(_ f: [String: Any]) {
         connState = .online
+        suppressConnBanner = false
         lastActivity = Date()
         reconnectAttempts = 0
         let type = f.s("type")
@@ -458,6 +468,7 @@ final class ChatViewModel: NSObject, ObservableObject, URLSessionWebSocketDelega
                 activeTurnSinceBoot = true
             } else {
                 isRunning = false
+                compacting = false
                 if activeTurnSinceBoot {
                     onLocalNotify?("Ответ готов", sessionTitle)
                     activeTurnSinceBoot = false
@@ -506,6 +517,7 @@ final class ChatViewModel: NSObject, ObservableObject, URLSessionWebSocketDelega
             isRunning = (status == "running")
             if isRunning { activeTurnSinceBoot = true }
             agentModel = f.s("model")
+            compacting = f.b("compacting")
         case "context":
             contextTokens = f.i("context_tokens") ?? 0
             contextMax = f.i("max_context_tokens") ?? 0

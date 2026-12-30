@@ -96,6 +96,12 @@ struct SettingsPageView: View {
 
                 Toggle(tr("Режим плана (plan mode)", "Plan mode"), isOn: $app.planMode)
 
+                NavigationLink {
+                    ModelContextSettingsView().environmentObject(app)
+                } label: {
+                    Label(tr("Контекст моделей (max_context)", "Model context (max_context)"), systemImage: "text.alignleft")
+                }
+
                 Picker(tr("Размышления", "Thinking"), selection: $app.thinkingLevel) {
                     Text(tr("Как настроено у модели", "Model default")).tag("")
                     Text(tr("Низкие (low)", "Low")).tag("low")

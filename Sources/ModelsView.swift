@@ -60,6 +60,9 @@ enum ModelCatalogLogic {
             if filter.hasPrefix("prov:") {
                 let p = String(filter.dropFirst(5))
                 out = out.filter { ($0.provider.isEmpty ? "Другие" : $0.provider) == p }
+            } else if filter.hasPrefix("vendor:") {
+                let v = String(filter.dropFirst(7))
+                out = out.filter { ModelMetaStore.vendorName(for: $0) == v }
             }
         }
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -86,18 +89,36 @@ struct ModelsTabView: View {
 
     private var accentIsLight: Bool { ThemeManager.isLightHex(Brand.palette.accent) }
 
-    private var allProviders: [String] {
-        let set = Set(app.models.map { $0.provider.isEmpty ? "Другие" : $0.provider })
+    private var allVendors: [String] {
+        let set = Set(app.models.map { ModelMetaStore.vendorName(for: $0) })
         return set.sorted()
     }
 
-    private var filtered: [ModelOption] {
-        ModelCatalogLogic.filter(models: app.models, query: search, filter: filter, favorites: favorites)
+    private var uniqueModels: [ModelOption] {
+        var seen = Set<String>()
+        var out: [ModelOption] = []
+        let ordered = app.models.sorted { a, b in
+            let pa = a.provider == "AIShop" ? 0 : 1
+            let pb = b.provider == "AIShop" ? 0 : 1
+            if pa != pb { return pa < pb }
+            return a.alias < b.alias
+        }
+        for m in ordered {
+            let id = ModelMetaStore.modelId(m)
+            if seen.contains(id) { continue }
+            seen.insert(id)
+            out.append(m)
+        }
+        return out
     }
 
-    private var providersInFiltered: [String] {
-        if filter.hasPrefix("prov:") { return [String(filter.dropFirst(5))] }
-        let set = Set(filtered.map { $0.provider.isEmpty ? "Другие" : $0.provider })
+    private var filtered: [ModelOption] {
+        ModelCatalogLogic.filter(models: uniqueModels, query: search, filter: filter, favorites: favorites)
+    }
+
+    private var vendorsInFiltered: [String] {
+        if filter.hasPrefix("vendor:") { return [String(filter.dropFirst(7))] }
+        let set = Set(filtered.map { ModelMetaStore.vendorName(for: $0) })
         return set.sorted()
     }
 
@@ -119,11 +140,20 @@ struct ModelsTabView: View {
     }
 
     private func emblem(_ m: ModelOption, size: CGFloat) -> some View {
-        let hex = ModelCatalogLogic.badgeHex(m)
+        let vendor = ModelMetaStore.vendor(for: m)
+        let hex = vendor.color
         let letter = String(m.display.trimmingCharacters(in: .whitespaces).prefix(1)).uppercased()
         return ZStack {
-            Circle().fill(LinearGradient(colors: [Color(hex: hex).opacity(0.9), Color(hex: hex).opacity(0.55)], startPoint: .topLeading, endPoint: .bottomTrailing))
-            Text(letter.isEmpty ? "✦" : letter).font(.system(size: size * 0.44, weight: .bold, design: .rounded)).foregroundStyle(.white)
+            Circle().fill(LinearGradient(colors: [Color(hex: hex).opacity(0.85), Color(hex: hex).opacity(0.45)], startPoint: .topLeading, endPoint: .bottomTrailing))
+            if !vendor.icon.isEmpty {
+                Image(vendor.icon)
+                    .resizable()
+                    .interpolation(.high)
+                    .scaledToFit()
+                    .frame(width: size * 0.66, height: size * 0.66)
+            } else {
+                Text(letter.isEmpty ? "✦" : letter).font(.system(size: size * 0.44, weight: .bold, design: .rounded)).foregroundStyle(.white)
+            }
         }
         .frame(width: size, height: size)
     }
@@ -134,50 +164,77 @@ struct ModelsTabView: View {
     }
 
     private var balanceCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                Image(systemName: "chart.bar.fill").font(.subheadline).foregroundStyle(Brand.accent)
-                Text("Баланс токенов").font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
-                Spacer()
-                if balanceLoading { ProgressView().scaleEffect(0.7) }
-                Button {
-                    Task { await loadBalances() }
-                } label: {
-                    Image(systemName: "arrow.clockwise").font(.caption).foregroundStyle(Brand.accent)
+        let accent = Brand.accent
+        return VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 6) {
+                    Image(systemName: "creditcard.fill").font(.caption)
+                    Text("БАЛАНС ТОКЕНОВ").font(.caption2.weight(.bold)).tracking(1.2)
+                    Spacer()
+                    if balanceLoading { ProgressView().scaleEffect(0.7).tint(.white) }
+                    Button {
+                        Task { await loadBalances() }
+                    } label: {
+                        Image(systemName: "arrow.clockwise").font(.caption).foregroundStyle(.white.opacity(0.9))
+                    }
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(.plain)
+                .foregroundStyle(.white.opacity(0.9))
+                if let b = balances {
+                    Text(ModelCatalogLogic.fullTokens(b.total))
+                        .font(.system(size: 34, weight: .bold, design: .rounded))
+                        .foregroundStyle(.white)
+                        .minimumScaleFactor(0.55).lineLimit(1)
+                    HStack {
+                        if b.spentToday > 0 {
+                            Text("−\(ModelCatalogLogic.compactTokens(b.spentToday)) сегодня")
+                                .font(.caption.weight(.semibold)).foregroundStyle(Color(hex: "FFE7A3"))
+                                .padding(.horizontal, 8).padding(.vertical, 3)
+                                .background(Capsule().fill(Color.black.opacity(0.24)))
+                        }
+                        Spacer()
+                        Text("•••• \(activeProviderName.isEmpty ? "AI" : activeProviderName)")
+                            .font(.caption.weight(.semibold)).foregroundStyle(.white.opacity(0.85))
+                    }
+                    HStack {
+                        Text("обновляется раз в 5 мин").font(.caption2).foregroundStyle(.white.opacity(0.65))
+                        Spacer()
+                        if b.updated.timeIntervalSince1970 > 0 {
+                            Text(b.updated.formatted(date: .omitted, time: .shortened)).font(.caption2).foregroundStyle(.white.opacity(0.65))
+                        }
+                    }
+                } else if !balanceError.isEmpty {
+                    HStack {
+                        Text(balanceError).font(.caption).foregroundStyle(.white.opacity(0.85)).lineLimit(2)
+                        Spacer()
+                        Button("Повторить") { Task { await loadBalances() } }.font(.caption.weight(.semibold)).foregroundStyle(.white)
+                    }
+                } else {
+                    Text("Загружаю балансы провайдеров…").font(.caption).foregroundStyle(.white.opacity(0.8))
+                }
             }
+            .padding(18)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                ZStack {
+                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                        .fill(LinearGradient(colors: [Color(hex: "1C2B4D"), Color(hex: "0D1322")], startPoint: .topLeading, endPoint: .bottomTrailing))
+                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                        .fill(LinearGradient(colors: [accent.opacity(0.5), Color.clear], startPoint: .topLeading, endPoint: .bottomTrailing))
+                    Circle().fill(Color.white.opacity(0.05)).frame(width: 180, height: 180).offset(x: 115, y: -62)
+                    Circle().fill(Color.white.opacity(0.04)).frame(width: 120, height: 120).offset(x: 55, y: 80)
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+            )
+            .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(Color.white.opacity(0.14), lineWidth: 1))
+            .shadow(color: .black.opacity(0.28), radius: 12, y: 6)
             if let b = balances {
-                HStack(alignment: .firstTextBaseline) {
-                    Text(ModelCatalogLogic.fullTokens(b.total)).font(.title3.weight(.bold)).foregroundStyle(.primary)
-                    Spacer()
-                    if b.spentToday > 0 {
-                        Text("−\(ModelCatalogLogic.compactTokens(b.spentToday)) сегодня")
-                            .font(.caption.weight(.semibold)).foregroundStyle(Color(hex: "F59E0B"))
-                            .padding(.horizontal, 8).padding(.vertical, 3)
-                            .background(Capsule().fill(Color(hex: "F59E0B").opacity(0.14)))
-                    }
+                VStack(spacing: 2) {
+                    ForEach(b.providers) { p in providerBalanceRow(p, isActive: !activeProviderName.isEmpty && p.name.lowercased() == activeProviderName.lowercased()) }
                 }
-                ForEach(b.providers) { p in providerBalanceRow(p, isActive: !activeProviderName.isEmpty && p.name.lowercased() == activeProviderName.lowercased()) }
-                HStack {
-                    Text("Обновляется сборщиком раз в 5 мин").font(.caption2).foregroundStyle(.secondary)
-                    Spacer()
-                    if b.updated.timeIntervalSince1970 > 0 {
-                        Text(b.updated.formatted(date: .omitted, time: .shortened)).font(.caption2).foregroundStyle(.secondary)
-                    }
-                }
-            } else if !balanceError.isEmpty {
-                HStack {
-                    Text(balanceError).font(.caption).foregroundStyle(.secondary).lineLimit(2)
-                    Spacer()
-                    Button("Повторить") { Task { await loadBalances() } }.font(.caption.weight(.semibold)).foregroundStyle(Brand.accent)
-                }
-            } else {
-                Text("Загружаю балансы провайдеров…").font(.caption).foregroundStyle(.secondary)
+                .padding(.horizontal, 2)
             }
         }
-        .padding(14)
-        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Brand.card).overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(Color.white.opacity(0.06), lineWidth: 1)))
     }
 
     private func providerBalanceRow(_ p: ProviderBalanceVM, isActive: Bool) -> some View {
@@ -321,8 +378,8 @@ struct ModelsTabView: View {
                 chip(title: "Избранное", icon: "star.fill", value: "fav")
                 chip(title: "Быстрые", icon: "bolt.fill", value: "fast")
                 chip(title: "Мощные", icon: "brain.head.profile", value: "power")
-                ForEach(allProviders, id: \.self) { p in
-                    chip(title: p, icon: nil, value: "prov:" + p)
+                ForEach(allVendors, id: \.self) { p in
+                    chip(title: p, icon: nil, value: "vendor:" + p)
                 }
             }
             .padding(.horizontal, 16)
@@ -342,15 +399,29 @@ struct ModelsTabView: View {
     }
 
     private func badges(_ m: ModelOption) -> some View {
-        HStack(spacing: 6) {
-            Text("\(contextShort(m.maxContext)) контекст")
-                .font(.caption2.weight(.medium)).foregroundStyle(.secondary)
-                .padding(.horizontal, 7).padding(.vertical, 3)
-                .background(Capsule().fill(Color.primary.opacity(0.07)))
-            if ModelCatalogLogic.isFast(m) {
-                Text("⚡ быстрая").font(.caption2.weight(.medium)).foregroundStyle(Brand.accent)
+        let meta = ModelMetaStore.meta(for: m)
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                Text("\(contextShort(m.maxContext)) контекст")
+                    .font(.caption2.weight(.medium)).foregroundStyle(.secondary)
                     .padding(.horizontal, 7).padding(.vertical, 3)
-                    .background(Capsule().fill(Brand.accent.opacity(0.13)))
+                    .background(Capsule().fill(Color.primary.opacity(0.07)))
+                if let mult = meta?.mult {
+                    Text("×\(ModelMetaStore.formatMult(mult))")
+                        .font(.caption2.weight(.semibold)).foregroundStyle(Brand.accent)
+                        .padding(.horizontal, 7).padding(.vertical, 3)
+                        .background(Capsule().fill(Brand.accent.opacity(0.13)))
+                }
+                if ModelCatalogLogic.isFast(m) {
+                    Text("⚡ быстрая").font(.caption2.weight(.medium)).foregroundStyle(Brand.accent)
+                        .padding(.horizontal, 7).padding(.vertical, 3)
+                        .background(Capsule().fill(Brand.accent.opacity(0.13)))
+                }
+            }
+            if let r = meta?.rates, r.input > 0 || r.output > 0 {
+                Text("вход ×\(ModelMetaStore.formatMult(r.input)) · выход ×\(ModelMetaStore.formatMult(r.output)) · кэш ×\(ModelMetaStore.formatMult(r.cacheRead))")
+                    .font(.caption2).foregroundStyle(.secondary)
+                    .lineLimit(2)
             }
         }
     }
@@ -393,13 +464,23 @@ struct ModelsTabView: View {
         }
     }
 
-    private func sectionView(_ provider: String) -> some View {
-        let allItems = filtered.filter { ($0.provider.isEmpty ? "Другие" : $0.provider) == provider }
-        let showAll = expanded.contains(provider) || filter != "all" || !search.trimmingCharacters(in: .whitespaces).isEmpty
+    private func sectionView(_ vendorName: String) -> some View {
+        let allItems = filtered.filter { ModelMetaStore.vendorName(for: $0) == vendorName }
+        let showAll = expanded.contains(vendorName) || filter != "all" || !search.trimmingCharacters(in: .whitespaces).isEmpty
         let visibleItems = showAll ? allItems : Array(allItems.prefix(8))
+        let vendor = ModelMetaStore.vendor(byName: vendorName)
         return VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text(provider).font(.headline).foregroundStyle(.primary)
+            HStack(spacing: 8) {
+                ZStack {
+                    Circle().fill(Color(hex: vendor.color).opacity(0.22))
+                    if !vendor.icon.isEmpty {
+                        Image(vendor.icon).resizable().interpolation(.high).scaledToFit().frame(width: 20, height: 20)
+                    } else {
+                        Image(systemName: "cube.fill").font(.caption).foregroundStyle(Color(hex: vendor.color))
+                    }
+                }
+                .frame(width: 28, height: 28)
+                Text(vendorName).font(.headline).foregroundStyle(.primary)
                 Text("\(allItems.count)").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                     .padding(.horizontal, 7).padding(.vertical, 2).background(Capsule().fill(Color.primary.opacity(0.08)))
                 Spacer()
@@ -408,7 +489,7 @@ struct ModelsTabView: View {
             ForEach(visibleItems) { m in modelCard(m) }
             if !showAll && allItems.count > 8 {
                 Button {
-                    withAnimation { _ = expanded.insert(provider) }
+                    withAnimation { _ = expanded.insert(vendorName) }
                 } label: {
                     HStack {
                         Text("Показать ещё \(allItems.count - 8)").font(.subheadline.weight(.medium)).foregroundStyle(Brand.accent)
@@ -504,7 +585,7 @@ struct ModelsTabView: View {
                         } else if filtered.isEmpty {
                             emptyView.padding(.horizontal, 16)
                         } else {
-                            ForEach(providersInFiltered, id: \.self) { p in
+                            ForEach(vendorsInFiltered, id: \.self) { p in
                                 sectionView(p).padding(.horizontal, 16)
                             }
                         }

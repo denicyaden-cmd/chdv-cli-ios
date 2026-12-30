@@ -162,6 +162,9 @@ struct WebSettingsHubView: View {
                     row(tr("Модель и агент по умолчанию", "Default model & agent"), "sparkles") {
                         AgentDefaultsScreen().environmentObject(app)
                     }
+                    row(tr("Контекст моделей", "Model context"), "text.alignleft", value: "max_context") {
+                        ModelContextSettingsView().environmentObject(app)
+                    }
                     row(tr("Отправка и сообщения", "Sending & messages"), "text.bubble") {
                         TurnBehaviorScreen()
                     }

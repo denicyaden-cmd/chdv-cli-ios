@@ -65,6 +65,7 @@ struct ChatView: View {
     @State private var showGoalTools = false
     @State private var showPlusSheet = false
     @State private var showCamera = false
+    @State private var showChatOptions = false
 
     @State private var editCandidate: ChatItem?
     @State private var undoCandidate: ChatItem?
@@ -85,7 +86,7 @@ struct ChatView: View {
 
     private var baseScreen: some View {
         VStack(spacing: 0) {
-            if vm.connState != .online {
+            if vm.connState != .online && !vm.suppressConnBanner {
                 HStack(spacing: 8) {
                     ProgressView().scaleEffect(0.8)
                     Text(vm.connState == .connecting ? tr("Подключение к серверу…", "Connecting to server…") : tr("Нет связи с сервером. Переподключение…", "No server connection. Reconnecting…"))
@@ -155,12 +156,27 @@ struct ChatView: View {
                         ForEach(inlineGenCards) { card in
                             InlineGenCardRow(card: card, onClose: { inlineGenCards.removeAll { $0.id == card.id } })
                         }
+                        if let live = vm.liveStatusText, vm.isRunning || vm.compacting || !vm.pending.isEmpty {
+                            HStack(spacing: 8) {
+                                if vm.compacting {
+                                    ProgressView().scaleEffect(0.75)
+                                } else {
+                                    ProgressView().scaleEffect(0.75)
+                                }
+                                Text(live).font(.caption).foregroundStyle(.secondary)
+                                Spacer()
+                            }
+                            .padding(.horizontal, 4)
+                            .padding(.vertical, 2)
+                            .id("live-status")
+                        }
                         Color.clear.frame(height: 4).id("bottom")
                             .background(GeometryReader { geo in
                                 Color.clear.preference(key: BottomSentinelYKey.self, value: geo.frame(in: .named("chatScroll")).minY)
                             })
                     }
                     .padding(.horizontal, 18).padding(.vertical, 12)
+                    .textSelection(.enabled)
                 }
                 .coordinateSpace(name: "chatScroll")
                 .background(GeometryReader { g in Color.clear.onAppear { scrollViewportH = g.size.height }.onChange(of: g.size.height) { _, h in scrollViewportH = h } })
@@ -171,20 +187,11 @@ struct ChatView: View {
                         if at {
                             followOutput = true
                             hasUnseenBelow = false
-                        } else if userDragging {
+                        } else {
                             followOutput = false
                         }
                     }
                 }
-                .simultaneousGesture(DragGesture(minimumDistance: 5).onChanged { _ in
-                    userDragging = true
-                    if !nearBottom { followOutput = false }
-                }.onEnded { _ in
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
-                        userDragging = false
-                        if nearBottom { followOutput = true; hasUnseenBelow = false }
-                    }
-                })
                 .scrollDismissesKeyboard(.interactively)
                 .onChange(of: vm.items.count) { _, _ in contentGrew(proxy: proxy, animated: true) }
                 .onChange(of: vm.entries.count) { _, _ in contentGrew(proxy: proxy, animated: true) }
@@ -261,7 +268,14 @@ struct ChatView: View {
     private let chatFileTypes: [UTType] = [UTType.item]
 
     private var chatMenu: some View {
-        ChatOptionsMenuView(
+        Button { showChatOptions = true } label: {
+            Image(systemName: "ellipsis.circle").frame(width: 24, height: 24)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var chatOptionsSheet: some View {
+        ChatOptionsSheet(
             sessionMaxNotify: sessionMaxNotify,
             onSearch: { withAnimation { showChatSearch = true } },
             onToggleNotify: { toggleSessionNotify() },
@@ -286,7 +300,6 @@ struct ChatView: View {
             onReconnect: { vm.reconnectNow() },
             onRefreshQueue: { Task { await vm.refreshPending(); await vm.refreshPrompts() } }
         )
-        .equatable()
     }
 
     private var navBaseScreen: some View {
@@ -353,6 +366,7 @@ struct ChatView: View {
 
     private var sheets1: some View {
         dialogs1
+            .sheet(isPresented: $showChatOptions) { chatOptionsSheet }
             .sheet(isPresented: $showModels) { ModelPickerSheet().environmentObject(app) }
             .sheet(isPresented: $showSettings) {
                 WebSettingsHubView(showsClose: true).environmentObject(app)
@@ -436,7 +450,19 @@ struct ChatView: View {
                 }
             }
             .onDisappear {
+                SessionReadTracker.markViewed(vm.sessionId)
+                NotificationCenter.default.post(name: .chdvSessionsRefresh, object: nil)
                 vm.stop()
+            }
+            .onChange(of: vm.items.count) { _, _ in
+                if !vm.isRunning { SessionReadTracker.markViewed(vm.sessionId) }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .chdvMediaViewerOpened)) { _ in
+                vm.suppressConnBanner = true
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .chdvMediaViewerClosed)) { _ in
+                vm.suppressConnBanner = true
+                vm.onForeground()
             }
             .onChange(of: scenePhase) { _, newPhase in
                 if newPhase == .active {
@@ -523,8 +549,8 @@ struct ChatView: View {
 
     private var statusStrip: some View {
         HStack(spacing: 6) {
-            Circle().fill(!vm.pending.isEmpty ? Color.orange : (vm.isRunning ? Brand.cyan : Brand.accent)).frame(width: 7, height: 7)
-            Text(!vm.pending.isEmpty ? "Ждёт твоего ответа" : (vm.isRunning ? tr("Агент работает…", "Agent working…") : tr("Готово", "Ready")))
+            Circle().fill(!vm.pending.isEmpty ? Color.orange : (vm.isRunning || vm.compacting ? Brand.cyan : Brand.accent)).frame(width: 7, height: 7)
+            Text(vm.liveStatusText ?? tr("Готово", "Ready"))
                 .font(.caption2.weight(.medium))
             Spacer()
             if !vm.promptExtras.disabledTools.isEmpty || vm.promptExtras.swarmMode || !vm.promptExtras.goalObjective.isEmpty || !vm.promptExtras.goalControl.isEmpty {
@@ -535,13 +561,25 @@ struct ChatView: View {
             if vm.contextMax > 0 {
                 let pct = Int(Double(vm.contextTokens) / Double(max(1, vm.contextMax)) * 100)
                 Button { showContextSheet = true } label: {
-                    HStack(spacing: 2) {
-                        Text("Контекст \(pct)%")
+                    HStack(spacing: 4) {
+                        ZStack {
+                            Circle().stroke(Color.primary.opacity(0.14), lineWidth: 2.5)
+                            Circle()
+                                .trim(from: 0, to: min(1, max(0.02, Double(pct) / 100.0)))
+                                .stroke(pct >= 85 ? Color.red : (pct >= 65 ? Color.orange : Brand.accent), style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                                .rotationEffect(.degrees(-90))
+                            Text("\(pct)%")
+                                .font(.system(size: 7, weight: .bold))
+                                .foregroundStyle(Brand.accent)
+                                .minimumScaleFactor(0.5)
+                        }
+                        .frame(width: 22, height: 22)
                         Image(systemName: "chevron.right").font(.system(size: 8, weight: .bold))
                     }
-                    .font(.caption2.weight(.medium)).foregroundStyle(Brand.accent)
+                    .foregroundStyle(Brand.accent)
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("Контекст \(pct)%")
             }
         }
         .padding(.horizontal, 14).padding(.vertical, 4)
@@ -743,6 +781,8 @@ struct ChatView: View {
 
     private var bashIsRunning: Bool { bashItems.contains(where: { $0.isRunning }) }
 
+    private var bashRunningCount: Int { bashItems.filter { $0.isRunning }.count }
+
     private var todoProgress: (Int, Int) {
         for item in vm.items.reversed() where item.kind == .tool && item.toolName.lowercased().contains("todo") {
             if let arr = item.inputDict["todos"] as? [[String: Any]] ?? item.inputDict["items"] as? [[String: Any]] {
@@ -873,19 +913,20 @@ struct ChatView: View {
                 Button { showBashSheet = true } label: {
                     HStack(spacing: 6) {
                         Image(systemName: "terminal").font(.system(size: 13))
-                        Text("Bash").font(.system(size: 13, weight: .medium))
+                        Text(bashRunningCount > 0 ? "Bash · \(bashRunningCount) в работе" : (bashItems.isEmpty ? "Bash" : "Bash · \(bashItems.count)"))
+                            .font(.system(size: 13, weight: .medium))
                         ZStack {
                             if bashIsRunning { ProgressView().scaleEffect(0.45) }
                         }
                         .frame(width: 12, height: 12)
                     }
-                    .foregroundStyle(.primary).padding(.horizontal, 11).padding(.vertical, 6)
+                    .foregroundStyle(bashIsRunning ? Brand.cyan : Color.primary).padding(.horizontal, 11).padding(.vertical, 6)
                     .background(Color(UIColor.secondarySystemBackground)).clipShape(RoundedRectangle(cornerRadius: 11))
                 }.buttonStyle(.plain)
                 Button { showTasksAgents = true } label: {
                     HStack(spacing: 6) {
                         Image(systemName: "list.bullet.rectangle").font(.system(size: 12))
-                        Text("Progress \(todoProgress.0)/\(todoProgress.1)").font(.system(size: 13, weight: .medium)).monospacedDigit()
+                        Text("Прогресс \(todoProgress.0)/\(todoProgress.1)").font(.system(size: 13, weight: .medium)).monospacedDigit()
                     }
                     .foregroundStyle(.primary).padding(.horizontal, 11).padding(.vertical, 6)
                     .background(Color(UIColor.secondarySystemBackground)).clipShape(RoundedRectangle(cornerRadius: 11))
@@ -1122,7 +1163,7 @@ struct ChatView: View {
                             HStack {
                                 Text(q.text.isEmpty ? "Вложение" : q.text).font(.caption2).lineLimit(2)
                                 Spacer()
-                                Button("Steer") { Task { await vm.steerQueued([q.id]) } }.font(.caption2)
+                                Button("Внедрить") { Task { await vm.steerQueued([q.id]) } }.font(.caption2)
                                 Button { Task { await vm.cancelQueuedPrompt(q.id) } } label: {
                                     Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
                                 }.buttonStyle(.plain)
@@ -1282,6 +1323,9 @@ struct BashTasksSheet: View {
                                 Text(it.toolPreview.isEmpty ? "Команда" : it.toolPreview)
                                     .font(.system(size: 12, design: .monospaced)).foregroundStyle(.primary).lineLimit(3)
                                 Spacer()
+                                Text(it.isRunning ? "выполняется…" : (it.isError ? "ошибка" : "готово"))
+                                    .font(.caption2)
+                                    .foregroundStyle(it.isError ? Color.red : (it.isRunning ? Brand.accent : Color.secondary))
                                 Image(systemName: openIds.contains(it.id) ? "chevron.down" : "chevron.right").font(.caption2).foregroundStyle(.secondary)
                             }
                         }.buttonStyle(.plain)
@@ -1302,7 +1346,7 @@ struct BashTasksSheet: View {
 }
 
 
-private struct ChatOptionsMenuView: View, Equatable {
+private struct ChatOptionsSheet: View {
     let sessionMaxNotify: Bool
     let onSearch: () -> Void
     let onToggleNotify: () -> Void
@@ -1324,41 +1368,68 @@ private struct ChatOptionsMenuView: View, Equatable {
     let onReconnect: () -> Void
     let onRefreshQueue: () -> Void
 
-    static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.sessionMaxNotify == rhs.sessionMaxNotify
+    @Environment(\.dismiss) private var dismiss
+
+    private func fire(_ action: @escaping () -> Void) {
+        dismiss()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.28) { action() }
+    }
+
+    private func row(_ title: String, _ icon: String, _ action: @escaping () -> Void) -> some View {
+        Button { fire(action) } label: {
+            HStack(spacing: 12) {
+                Image(systemName: icon).font(.body).foregroundStyle(Brand.accent).frame(width: 26)
+                Text(title).font(.body).foregroundStyle(.primary)
+                Spacer()
+                Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.secondary)
+            }
+        }
+        .buttonStyle(.plain)
     }
 
     var body: some View {
-        Menu {
-            Button(action: onSearch) { Label(tr("Поиск в чате", "Find in chat"), systemImage: "magnifyingglass") }
-            Button(action: onToggleNotify) { Label(sessionMaxNotify ? "MAX-уведомления чата: вкл" : "MAX-уведомления чата: выкл", systemImage: sessionMaxNotify ? "bell.badge" : "bell.slash") }
-            Divider()
-            Button(action: onNewTask) { Label(tr("Новая задача (ветка / среда)", "New task (branch / env)"), systemImage: "plus.bubble") }
-            Button(action: onTakeover) { Label(tr("Подхватить живую сессию", "Take over session"), systemImage: "hand.raised") }
-            Button(action: onModels) { Label("Выбрать модель", systemImage: "sparkles") }
-            Button(action: onFiles) { Label("Файлы проекта", systemImage: "folder") }
-            Button(action: onDiff) { Label("Изменения файлов (diff)", systemImage: "plus.forwardslash.minus") }
-            Button(action: onTasksAgents) { Label("План задач и подагенты", systemImage: "checklist") }
-            Button(action: onGit) { Label("Git и diff рабочей папки", systemImage: "arrow.triangle.branch") }
-            Button(action: onGoalTools) { Label("Цель, рой и инструменты", systemImage: "target") }
-            Divider()
-            Button(action: onShareText) { Label("Поделиться чатом (текст)", systemImage: "square.and.arrow.up") }
-            Button(action: onExportMD) { Label("Экспорт в файл .md", systemImage: "doc.text") }
-            Button(action: onExportPDF) { Label("Экспорт в PDF", systemImage: "doc.richtext") }
-            Button(action: onCopyTranscript) { Label("Копировать всю переписку", systemImage: "doc.on.doc") }
-            Divider()
-            Button(action: onFork) { Label("Создать копию сессии (fork)", systemImage: "arrow.branch") }
-            Button(action: onContinue) { Label("Продолжить ответ", systemImage: "play.fill") }
-            Button(action: onCompact) { Label("Сжать контекст", systemImage: "arrow.down.right.and.arrow.up.left") }
-            Divider()
-            Button(action: onReconnect) { Label("Переподключиться", systemImage: "arrow.clockwise") }
-            Button(action: onRefreshQueue) { Label("Обновить разрешения и очередь", systemImage: "hand.raised") }
-        } label: {
-            Image(systemName: "ellipsis.circle")
-                .frame(width: 24, height: 24)
+        NavigationStack {
+            List {
+                Section {
+                    row(tr("Поиск в чате", "Find in chat"), "magnifyingglass", onSearch)
+                    row(sessionMaxNotify ? "MAX-уведомления чата: вкл" : "MAX-уведомления чата: выкл", sessionMaxNotify ? "bell.badge" : "bell.slash", onToggleNotify)
+                }
+                Section("Сессия") {
+                    row(tr("Новая задача (ветка / среда)", "New task (branch / env)"), "plus.bubble", onNewTask)
+                    row(tr("Подхватить живую сессию", "Take over session"), "hand.raised", onTakeover)
+                    row("Выбрать модель", "sparkles", onModels)
+                    row("Создать копию сессии (fork)", "arrow.branch", onFork)
+                    row("Продолжить ответ", "play.fill", onContinue)
+                    row("Сжать контекст", "arrow.down.right.and.arrow.up.left", onCompact)
+                }
+                Section("Проект") {
+                    row("Файлы проекта", "folder", onFiles)
+                    row("Изменения файлов (diff)", "plus.forwardslash.minus", onDiff)
+                    row("План задач и подагенты", "checklist", onTasksAgents)
+                    row("Git и diff рабочей папки", "arrow.triangle.branch", onGit)
+                    row("Цель, рой и инструменты", "target", onGoalTools)
+                }
+                Section("Экспорт") {
+                    row("Поделиться чатом (текст)", "square.and.arrow.up", onShareText)
+                    row("Экспорт в файл .md", "doc.text", onExportMD)
+                    row("Экспорт в PDF", "doc.richtext", onExportPDF)
+                    row("Копировать всю переписку", "doc.on.doc", onCopyTranscript)
+                }
+                Section("Связь") {
+                    row("Переподключиться", "arrow.clockwise", onReconnect)
+                    row("Обновить разрешения и очередь", "hand.raised", onRefreshQueue)
+                }
+            }
+            .navigationTitle("Меню чата")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Закрыть") { dismiss() }
+                }
+            }
         }
-        .buttonStyle(.plain)
-        .transaction { $0.animation = nil }
+        .presentationDetents([.large])
+        .presentationDragIndicator(.visible)
     }
 }
 

@@ -156,13 +156,24 @@ enum BackgroundRefresh {
 }
 
 
+extension Notification.Name {
+    static let chdvSessionReadChanged = Notification.Name("chdv.sessionReadChanged")
+    static let chdvSessionsRefresh = Notification.Name("chdv.sessionsRefresh")
+}
+
 enum SessionReadTracker {
     private static let prefix = "chdv.sessionSeen."
     private static let migrationKey = "chdv.sessionSeen.v182"
 
     static func markViewed(_ sessionId: String, at date: Date = Date()) {
         guard !sessionId.isEmpty else { return }
-        UserDefaults.standard.set(date.timeIntervalSince1970, forKey: prefix + sessionId)
+        let key = prefix + sessionId
+        let prev = UserDefaults.standard.double(forKey: key)
+        let t = date.timeIntervalSince1970
+        if t > prev { UserDefaults.standard.set(t, forKey: key) }
+        DispatchQueue.main.async {
+            NotificationCenter.default.post(name: .chdvSessionReadChanged, object: sessionId)
+        }
     }
 
     static func seenAt(_ sessionId: String) -> Date? {
@@ -173,7 +184,7 @@ enum SessionReadTracker {
     static func isUnread(_ item: SessionVM) -> Bool {
         guard !item.isRunning, !item.hasPending, let updated = item.updatedAtDate else { return false }
         guard let seen = seenAt(item.id) else { return true }
-        return updated.timeIntervalSince(seen) > 1
+        return updated.timeIntervalSince(seen) > 2
     }
 
     static func migrateIfNeeded(_ items: [SessionVM]) {

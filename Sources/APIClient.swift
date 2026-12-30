@@ -422,7 +422,10 @@ final class APIClient: @unchecked Sendable {
 
     func models() async throws -> [ModelOption] {
         let d = try await request(path: "/models", timeout: 30)
-        return d.arr("items").map { ModelOption(json: $0) }.filter { !$0.alias.isEmpty }.sorted { $0.alias < $1.alias }
+        return d.arr("items").map { ModelOption(json: $0) }
+            .filter { !$0.alias.isEmpty }
+            .filter { $0.provider != "managed:kimi-code" && !$0.alias.hasPrefix("kimi-code/") }
+            .sorted { $0.alias < $1.alias }
     }
 
     private func performUpload(req: URLRequest, body: Data, onProgress: (@Sendable (Double) -> Void)?) async throws -> (Data, HTTPURLResponse) {
