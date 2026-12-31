@@ -24,6 +24,7 @@ enum ChatCache {
                 "output": it.output, "input_text": it.inputText, "name": it.toolName,
                 "error": it.isError ? "err" : ""
             ]
+            if let c = it.createdAt { d["created_at"] = TimeText.iso(c) }
             switch it.kind {
             case .user: d["type"] = "user_message"
             case .assistant: d["type"] = "assistant_message"

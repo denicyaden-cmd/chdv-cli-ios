@@ -3,6 +3,7 @@ import UIKit
 
 struct AssistantAnswerRow: View {
     let text: String
+    var time: String? = nil
     @State private var copied = false
 
     var body: some View {
@@ -26,6 +27,9 @@ struct AssistantAnswerRow: View {
                 }
                 .buttonStyle(.plain)
                 Spacer()
+                if let time, !time.isEmpty {
+                    Text(time).font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
+                }
             }
         }
         .padding(.vertical, 2)

@@ -108,6 +108,28 @@ extension Dictionary where Key == String, Value == Any {
 }
 
 enum TimeText {
+    static func parseISO(_ iso: String) -> Date? {
+        guard !iso.isEmpty else { return nil }
+        let withFrac = ISO8601DateFormatter()
+        withFrac.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let plain = ISO8601DateFormatter()
+        plain.formatOptions = [.withInternetDateTime]
+        return withFrac.date(from: iso) ?? plain.date(from: iso)
+    }
+
+    static func clock(_ date: Date) -> String {
+        let df = DateFormatter()
+        df.locale = Locale(identifier: "ru_RU")
+        df.dateFormat = "HH:mm"
+        return df.string(from: date)
+    }
+
+    static func iso(_ date: Date) -> String {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return f.string(from: date)
+    }
+
     static func fromISO(_ iso: String) -> String {
         guard !iso.isEmpty else { return "" }
         let withFrac = ISO8601DateFormatter()

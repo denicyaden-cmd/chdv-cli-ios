@@ -18,6 +18,7 @@ struct ChatItem: Identifiable {
     var localImages: [Data] = []
     var inputDict: [String: Any] = [:]
     var mediaRefs: [MediaRef] = []
+    var createdAt: Date? = nil
 
     var isRunning: Bool { status == "running" }
 
@@ -32,15 +33,18 @@ struct ChatItem: Identifiable {
         let type = json.s("type")
         let id = json.s("item_id", default: UUID().uuidString)
         let status = json.s("status", default: "ended")
+        let createdISO = json.s("created_at", default: json.s("started_at", default: json.s("ended_at")))
+        let created = TimeText.parseISO(createdISO)
+        var result: ChatItem
         switch type {
         case "user_message":
             var item = ChatItem(id: id, turnId: turnId, kind: .user, text: json.s("text"), output: "", inputText: "", toolName: "", inputSummary: "", status: status, isError: false)
             item.attachments = json.arr("attachments").map { MediaRef.from(json: $0) }
-            return item
+            result = item
         case "assistant_message":
-            return ChatItem(id: id, turnId: turnId, kind: .assistant, text: json.s("text"), output: "", inputText: "", toolName: "", inputSummary: "", status: status, isError: false)
+            result = ChatItem(id: id, turnId: turnId, kind: .assistant, text: json.s("text"), output: "", inputText: "", toolName: "", inputSummary: "", status: status, isError: false)
         case "reasoning":
-            return ChatItem(id: id, turnId: turnId, kind: .reasoning, text: json.s("text"), output: "", inputText: "", toolName: "", inputSummary: "", status: status, isError: false)
+            result = ChatItem(id: id, turnId: turnId, kind: .reasoning, text: json.s("text"), output: "", inputText: "", toolName: "", inputSummary: "", status: status, isError: false)
         case "tool_call":
             let err = json.s("error")
             let out = json.s("output", default: err)
@@ -50,16 +54,18 @@ struct ChatItem: Identifiable {
                 let fid = m.s("file_id")
                 return fid.isEmpty ? nil : MediaRef(fileId: fid, name: m.s("name", default: "Файл"), isImage: m.s("kind") == "image", size: 0)
             }
-            return item
+            result = item
         case "notification":
             let title = json.s("title")
             let body = json.s("body")
-            return ChatItem(id: id, turnId: turnId, kind: .notice, text: body.isEmpty ? title : (title + "\n" + body), output: "", inputText: "", toolName: "", inputSummary: "", status: "ended", isError: json.s("severity") == "error")
+            result = ChatItem(id: id, turnId: turnId, kind: .notice, text: body.isEmpty ? title : (title + "\n" + body), output: "", inputText: "", toolName: "", inputSummary: "", status: "ended", isError: json.s("severity") == "error")
         default:
             let k = json.s("kind")
             let label = k == "compaction" ? "Контекст диалога сжат" : (k.isEmpty ? "Системное событие" : k)
-            return ChatItem(id: id, turnId: turnId, kind: .notice, text: label, output: "", inputText: "", toolName: "", inputSummary: "", status: "ended", isError: false)
+            result = ChatItem(id: id, turnId: turnId, kind: .notice, text: label, output: "", inputText: "", toolName: "", inputSummary: "", status: "ended", isError: false)
         }
+        result.createdAt = created
+        return result
     }
 
     static func placeholder(id: String, turnId: String, field: String, text: String) -> ChatItem {
@@ -737,6 +743,7 @@ final class ChatViewModel: NSObject, ObservableObject, URLSessionWebSocketDelega
         var optimistic = ChatItem(id: tempId, turnId: "local", kind: .user, text: preview, output: "", inputText: "", toolName: "", inputSummary: "", status: "ended", isError: false)
         optimistic.attachments = attachments.map { MediaRef(fileId: $0.id, name: $0.name, isImage: $0.isImage, size: $0.size) }
         optimistic.localImages = attachments.filter { $0.isImage }.map { $0.localData }
+        optimistic.createdAt = Date()
         localPending.append(optimistic)
         if !steer { isRunning = true; activeTurnSinceBoot = true }
         recomputeNow()

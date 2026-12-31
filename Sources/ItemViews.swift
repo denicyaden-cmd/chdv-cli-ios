@@ -235,32 +235,40 @@ struct ChatItemRow: View {
         case .user:
             HStack {
                 Spacer(minLength: 28)
-                VStack(alignment: .leading, spacing: 6) {
-                    if !item.attachments.isEmpty, let api {
-                        BubbleAttachmentsView(attachments: item.attachments, localImages: item.localImages,
-                                              sessionId: sessionId, api: api)
+                VStack(alignment: .trailing, spacing: 4) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        if !item.attachments.isEmpty, let api {
+                            BubbleAttachmentsView(attachments: item.attachments, localImages: item.localImages,
+                                                  sessionId: sessionId, api: api)
+                        }
+                        if !item.text.isEmpty {
+                            Text(item.text)
+                                .font(.system(size: 16 * fontScale))
+                                .foregroundStyle(bubbleInk)
+                                .textSelection(.enabled)
+                        }
                     }
-                    if !item.text.isEmpty {
-                        Text(item.text)
-                            .font(.system(size: 16 * fontScale))
-                            .foregroundStyle(bubbleInk)
-                            .textSelection(.enabled)
+                    .padding(.horizontal, 13)
+                    .padding(.vertical, 10)
+                    .background(bubbleColor)
+                    .clipShape(RoundedRectangle(cornerRadius: 16))
+                    .contextMenu {
+                        Button { onUserAction?("copy", item) } label: { Label("Копировать", systemImage: "doc.on.doc") }
+                        Button { onUserAction?("edit", item) } label: { Label("Редактировать…", systemImage: "pencil") }
+                        Button { onUserAction?("retry", item) } label: { Label("Повторить запрос", systemImage: "arrow.clockwise") }
+                        Button { onUserAction?("fork", item) } label: { Label("Ответвить отсюда (Fork)", systemImage: "arrow.triangle.branch") }
+                        Button(role: .destructive) { onUserAction?("undo", item) } label: { Label("Откатить этот ход (undo)", systemImage: "arrow.uturn.backward.circle") }
                     }
-                }
-                .padding(.horizontal, 13)
-                .padding(.vertical, 10)
-                .background(bubbleColor)
-                .clipShape(RoundedRectangle(cornerRadius: 16))
-                .contextMenu {
-                    Button { onUserAction?("copy", item) } label: { Label("Копировать", systemImage: "doc.on.doc") }
-                    Button { onUserAction?("edit", item) } label: { Label("Редактировать…", systemImage: "pencil") }
-                    Button { onUserAction?("retry", item) } label: { Label("Повторить запрос", systemImage: "arrow.clockwise") }
-                    Button { onUserAction?("fork", item) } label: { Label("Ответвить отсюда (Fork)", systemImage: "arrow.triangle.branch") }
-                    Button(role: .destructive) { onUserAction?("undo", item) } label: { Label("Откатить этот ход (undo)", systemImage: "arrow.uturn.backward.circle") }
+                    if let d = item.createdAt {
+                        Text(TimeText.clock(d))
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                            .padding(.trailing, 4)
+                    }
                 }
             }
         case .assistant:
-            AssistantAnswerRow(text: item.text)
+            AssistantAnswerRow(text: item.text, time: item.createdAt.map { TimeText.clock($0) })
         case .reasoning:
             Text(item.text)
                 .font(.system(size: 11.5 * fontScale))
