@@ -144,14 +144,17 @@ struct ModelsTabView: View {
         let hex = vendor.color
         let letter = String(m.display.trimmingCharacters(in: .whitespaces).prefix(1)).uppercased()
         return ZStack {
-            Circle().fill(LinearGradient(colors: [Color(hex: hex).opacity(0.85), Color(hex: hex).opacity(0.45)], startPoint: .topLeading, endPoint: .bottomTrailing))
             if !vendor.icon.isEmpty {
+                Circle().fill(Color.white.opacity(0.07))
+                Circle().strokeBorder(Color(hex: hex).opacity(0.35), lineWidth: 1)
                 Image(vendor.icon)
                     .resizable()
                     .interpolation(.high)
+                    .antialiased(true)
                     .scaledToFit()
-                    .frame(width: size * 0.66, height: size * 0.66)
+                    .frame(width: size * 0.68, height: size * 0.68)
             } else {
+                Circle().fill(LinearGradient(colors: [Color(hex: hex).opacity(0.85), Color(hex: hex).opacity(0.45)], startPoint: .topLeading, endPoint: .bottomTrailing))
                 Text(letter.isEmpty ? "✦" : letter).font(.system(size: size * 0.44, weight: .bold, design: .rounded)).foregroundStyle(.white)
             }
         }
@@ -472,10 +475,12 @@ struct ModelsTabView: View {
         return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 ZStack {
-                    Circle().fill(Color(hex: vendor.color).opacity(0.22))
                     if !vendor.icon.isEmpty {
-                        Image(vendor.icon).resizable().interpolation(.high).scaledToFit().frame(width: 20, height: 20)
+                        Circle().fill(Color.white.opacity(0.07))
+                        Circle().strokeBorder(Color(hex: vendor.color).opacity(0.35), lineWidth: 1)
+                        Image(vendor.icon).resizable().interpolation(.high).antialiased(true).scaledToFit().frame(width: 20, height: 20)
                     } else {
+                        Circle().fill(Color(hex: vendor.color).opacity(0.22))
                         Image(systemName: "cube.fill").font(.caption).foregroundStyle(Color(hex: vendor.color))
                     }
                 }

@@ -1,15 +1,17 @@
 {
   "images": [
     {
-      "filename": "orbit.png",
+      "filename": "orbit@1x.png",
       "idiom": "universal",
       "scale": "1x"
     },
     {
+      "filename": "orbit@2x.png",
       "idiom": "universal",
       "scale": "2x"
     },
     {
+      "filename": "orbit@3x.png",
       "idiom": "universal",
       "scale": "3x"
     }

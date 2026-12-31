@@ -1,15 +1,17 @@
 {
   "images": [
     {
-      "filename": "grok.png",
+      "filename": "grok@1x.png",
       "idiom": "universal",
       "scale": "1x"
     },
     {
+      "filename": "grok@2x.png",
       "idiom": "universal",
       "scale": "2x"
     },
     {
+      "filename": "grok@3x.png",
       "idiom": "universal",
       "scale": "3x"
     }

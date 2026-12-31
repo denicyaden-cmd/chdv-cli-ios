@@ -12,10 +12,12 @@ struct ModelPickerSheet: View {
     private func emblem(_ m: ModelOption, size: CGFloat) -> some View {
         let vendor = ModelMetaStore.vendor(for: m)
         return ZStack {
-            Circle().fill(Color(hex: vendor.color).opacity(0.22))
             if !vendor.icon.isEmpty {
-                Image(vendor.icon).resizable().interpolation(.high).scaledToFit().frame(width: size * 0.62, height: size * 0.62)
+                Circle().fill(Color.white.opacity(0.07))
+                Circle().strokeBorder(Color(hex: vendor.color).opacity(0.35), lineWidth: 1)
+                Image(vendor.icon).resizable().interpolation(.high).antialiased(true).scaledToFit().frame(width: size * 0.68, height: size * 0.68)
             } else {
+                Circle().fill(Color(hex: vendor.color).opacity(0.22))
                 Image(systemName: "cube.fill").font(.caption).foregroundStyle(Color(hex: vendor.color))
             }
         }
