@@ -135,18 +135,18 @@ struct FullScreenImageView: View {
             ZoomableImageView(image: image)
                 .ignoresSafeArea()
             HStack {
+                Button(action: onClose) {
+                    Image(systemName: "xmark.circle.fill").font(.system(size: 32)).foregroundStyle(.white, Color.black.opacity(0.55))
+                        .padding(4)
+                }
+                .buttonStyle(.plain)
+                Spacer()
                 if let shareURL {
                     ShareLink(item: shareURL) {
                         Image(systemName: "square.and.arrow.up").font(.title3).foregroundStyle(.white)
                             .padding(8).background(Color.white.opacity(0.15)).clipShape(Circle())
                     }
                 }
-                Spacer()
-                Button(action: onClose) {
-                    Image(systemName: "xmark.circle.fill").font(.system(size: 32)).foregroundStyle(.white, Color.black.opacity(0.55))
-                        .padding(4)
-                }
-                .buttonStyle(.plain)
             }
             .padding(16)
         }
