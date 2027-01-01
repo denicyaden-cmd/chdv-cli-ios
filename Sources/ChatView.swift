@@ -181,19 +181,23 @@ struct ChatView: View {
                 .coordinateSpace(name: "chatScroll")
                 .background(GeometryReader { g in Color.clear.onAppear { scrollViewportH = g.size.height }.onChange(of: g.size.height) { _, h in scrollViewportH = h } })
                 .onPreferenceChange(BottomSentinelYKey.self) { y in
+                    guard y < 9000 else { return }
                     let at = y <= scrollViewportH + 160
                     if at != nearBottom {
                         nearBottom = at
                         if at {
                             followOutput = true
                             hasUnseenBelow = false
-                        } else {
+                        } else if didInitialScroll {
                             followOutput = false
                         }
                     }
                 }
                 .scrollDismissesKeyboard(.interactively)
-                .onChange(of: vm.items.count) { _, _ in contentGrew(proxy: proxy, animated: true) }
+                .onChange(of: vm.items.count) { old, new in
+                    if old == 0 && new > 0 { didInitialScroll = false }
+                    contentGrew(proxy: proxy, animated: true)
+                }
                 .onChange(of: vm.entries.count) { _, _ in contentGrew(proxy: proxy, animated: true) }
                 .onChange(of: lastLen) { _, _ in contentGrew(proxy: proxy, animated: false) }
                 .onChange(of: scrollBottomRequests) { _, _ in
@@ -727,8 +731,9 @@ struct ChatView: View {
             guard !vm.items.isEmpty else { return }
             didInitialScroll = true
             followOutput = true
-            proxy.scrollTo("bottom", anchor: .bottom)
-            scrollToBottomNow(proxy: proxy, times: 4)
+            nearBottom = true
+            hasUnseenBelow = false
+            scrollToBottomNow(proxy: proxy, times: 5)
             return
         }
         if followOutput {
@@ -747,13 +752,13 @@ struct ChatView: View {
     }
 
     private func scrollToBottomNow(proxy: ScrollViewProxy, times: Int) {
-        proxy.scrollTo("bottom", anchor: .bottom)
         Task { @MainActor in
-            var delayNs: UInt64 = 80_000_000
-            for _ in 0..<max(0, times - 1) {
+            var delayNs: UInt64 = 60_000_000
+            for _ in 0..<max(1, times) {
                 try? await Task.sleep(nanoseconds: delayNs)
+                if let lastId = vm.entries.last?.id { proxy.scrollTo(lastId, anchor: .bottom) }
                 proxy.scrollTo("bottom", anchor: .bottom)
-                delayNs = delayNs * 2
+                delayNs = min(delayNs * 2, 600_000_000)
             }
         }
     }
