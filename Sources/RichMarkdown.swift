@@ -317,25 +317,66 @@ struct MarkdownTableView: View {
     let headers: [String]
     let rows: [[String]]
 
+    private func plain(_ s: String) -> String {
+        var t = s
+        for m in ["**", "__", "~~", "`", "*", "_"] { t = t.replacingOccurrences(of: m, with: "") }
+        return t
+    }
+
+    private func cellWidth(_ s: String, bold: Bool, size: CGFloat) -> CGFloat {
+        let font = bold ? UIFont.systemFont(ofSize: size, weight: .bold) : UIFont.systemFont(ofSize: size)
+        let attr = NSAttributedString(string: plain(s), attributes: [.font: font])
+        let rect = attr.boundingRect(with: CGSize(width: 220, height: 10_000),
+                                     options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
+        return ceil(rect.width) + 18
+    }
+
+    private var columnCount: Int {
+        max(headers.count, rows.map { $0.count }.max() ?? 0)
+    }
+
+    private var columnWidths: [CGFloat] {
+        let n = columnCount
+        guard n > 0 else { return [] }
+        var w = Array(repeating: CGFloat(72), count: n)
+        let cellSize = 12 * CGFloat(fontScale)
+        for (i, h) in headers.enumerated() where i < n {
+            w[i] = max(w[i], min(240, cellWidth(h, bold: true, size: 13)))
+        }
+        for row in rows {
+            for (i, c) in row.enumerated() where i < n {
+                w[i] = max(w[i], min(240, cellWidth(c, bold: false, size: cellSize)))
+            }
+        }
+        return w
+    }
+
     var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
+        let widths = columnWidths
+        let n = widths.count
+        return ScrollView(.horizontal, showsIndicators: false) {
             VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 0) {
-                    ForEach(Array(headers.enumerated()), id: \.offset) { _, h in
+                HStack(alignment: .top, spacing: 0) {
+                    ForEach(0..<n, id: \.self) { i in
+                        let h = i < headers.count ? headers[i] : ""
                         Text(RichMarkdownParser.inlineAttributed(h))
-                            .font(.caption.weight(.bold))
-                            .frame(minWidth: 70, alignment: .leading)
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(.primary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(width: widths[i], alignment: .leading)
                             .padding(.horizontal, 8).padding(.vertical, 6)
                             .background(Brand.mint.opacity(0.15))
                     }
                 }
                 ForEach(Array(rows.enumerated()), id: \.offset) { rIdx, row in
-                    HStack(spacing: 0) {
-                        ForEach(Array(headers.enumerated()), id: \.offset) { cIdx, _ in
+                    HStack(alignment: .top, spacing: 0) {
+                        ForEach(0..<n, id: \.self) { cIdx in
                             let cell = row.indices.contains(cIdx) ? row[cIdx] : ""
                             Text(RichMarkdownParser.inlineAttributed(cell))
                                 .font(.system(size: 12 * fontScale))
-                                .frame(minWidth: 70, alignment: .leading)
+                                .foregroundStyle(.primary)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(width: widths[cIdx], alignment: .leading)
                                 .padding(.horizontal, 8).padding(.vertical, 5)
                         }
                     }
