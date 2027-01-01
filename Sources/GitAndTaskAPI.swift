@@ -212,6 +212,10 @@ extension APIClient {
         return d.s("cloud_path", default: folder)
     }
 
+    func aiDeleteJob(id: String) async throws {
+        _ = try await toolsRequest(path: "/ai/delete", method: "POST", body: ["id": id])
+    }
+
     func iosSigning() async throws -> IOSSigningSummary {
         let d = try await toolsRequest(path: "/ios/signing", method: "POST", body: [:])
         let apps = d.arr("apps").map { a in

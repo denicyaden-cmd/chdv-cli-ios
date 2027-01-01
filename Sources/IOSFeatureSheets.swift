@@ -160,6 +160,8 @@ struct AIShopStudioSheet: View {
     @State private var cloudSaved: [String: String] = [:]
     @State private var players: [String: AVPlayer] = [:]
     @State private var loadingImages: Set<String> = []
+    @State private var deleteTarget: StudioJobVM?
+    @State private var deleting: Set<String> = []
 
     var body: some View {
         NavigationStack {
@@ -255,14 +257,41 @@ struct AIShopStudioSheet: View {
                                         .background(Brand.accent).clipShape(Capsule())
                                 }.buttonStyle(.plain).padding(.top, 2)
                             }
+                            HStack {
+                                Button {
+                                    deleteTarget = j
+                                } label: {
+                                    HStack(spacing: 4) {
+                                        if deleting.contains(j.rawId) { ProgressView().scaleEffect(0.6).frame(width: 14, height: 14) }
+                                        else { Image(systemName: "trash").font(.caption) }
+                                        Text("Удалить").font(.caption.weight(.semibold))
+                                    }
+                                }
+                                .foregroundStyle(.red)
+                                .disabled(deleting.contains(j.rawId))
+                                Spacer()
+                            }
+                            .padding(.top, 2)
                         }
                         .padding(.vertical, 6)
+                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                            Button(role: .destructive) { deleteTarget = j } label: { Label("Удалить", systemImage: "trash") }
+                        }
                     }
                 }
             }
             .navigationTitle("AI-Студия AIShop")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Закрыть") { dismiss() } } }
+            .alert("Удалить результат?", isPresented: Binding(get: { deleteTarget != nil }, set: { if !$0 { deleteTarget = nil } })) {
+                Button("Удалить", role: .destructive) {
+                    if let t = deleteTarget { Task { await deleteJob(t) } }
+                    deleteTarget = nil
+                }
+                Button("Отмена", role: .cancel) { deleteTarget = nil }
+            } message: {
+                Text("Запись и файл будут удалены с сервера. Копии, уже сохранённые в облако, останутся.")
+            }
             .task {
                 await refreshJobs()
                 while !Task.isCancelled {
@@ -309,6 +338,21 @@ struct AIShopStudioSheet: View {
                     loadingImages.remove(j.rawId)
                 }
             }
+        }
+    }
+
+    private func deleteJob(_ job: StudioJobVM) async {
+        deleting.insert(job.rawId)
+        defer { deleting.remove(job.rawId) }
+        do {
+            try await app.api.aiDeleteJob(id: job.rawId)
+            jobs.removeAll { $0.rawId == job.rawId }
+            loadedImages.removeValue(forKey: job.rawId)
+            downloadedURLs.removeValue(forKey: job.rawId)
+            cloudSaved.removeValue(forKey: job.rawId)
+            message = "Удалено"
+        } catch {
+            message = "Не удалось удалить: \(error.localizedDescription)"
         }
     }
 

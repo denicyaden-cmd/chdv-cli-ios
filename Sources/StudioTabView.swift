@@ -25,6 +25,8 @@ struct StudioTabView: View {
     @State private var players: [String: AVPlayer] = [:]
     @State private var sendTarget: StudioJobVM?
     @State private var savingCloud: Set<String> = []
+    @State private var deleteTarget: StudioJobVM?
+    @State private var deleting: Set<String> = []
     @FocusState private var promptFocused: Bool
 
     var body: some View {
@@ -151,8 +153,26 @@ struct StudioTabView: View {
                                 }
                                 if let cp = cloudSaved[j.rawId] { Text(cp).font(.caption2).foregroundStyle(Brand.accent) }
                             }
+                            HStack {
+                                Button {
+                                    deleteTarget = j
+                                } label: {
+                                    HStack(spacing: 4) {
+                                        if deleting.contains(j.rawId) { ProgressView().scaleEffect(0.6).frame(width: 14, height: 14) }
+                                        else { Image(systemName: "trash").font(.caption) }
+                                        Text("Удалить").font(.caption.weight(.semibold))
+                                    }
+                                }
+                                .foregroundStyle(.red)
+                                .disabled(deleting.contains(j.rawId))
+                                Spacer()
+                            }
+                            .padding(.top, 2)
                         }
                         .padding(.vertical, 6)
+                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                            Button(role: .destructive) { deleteTarget = j } label: { Label("Удалить", systemImage: "trash") }
+                        }
                     }
                 }
             }
@@ -173,6 +193,15 @@ struct StudioTabView: View {
                 StudioChatPickerSheet(job: job) { sid, text in
                     await sendToSelected(job: job, sessionId: sid, text: text)
                 }
+            }
+            .alert("Удалить результат?", isPresented: Binding(get: { deleteTarget != nil }, set: { if !$0 { deleteTarget = nil } })) {
+                Button("Удалить", role: .destructive) {
+                    if let t = deleteTarget { Task { await deleteJob(t) } }
+                    deleteTarget = nil
+                }
+                Button("Отмена", role: .cancel) { deleteTarget = nil }
+            } message: {
+                Text("Запись и файл будут удалены с сервера. Копии, уже сохранённые в облако, останутся.")
             }
             .task {
                 await refreshJobs()
@@ -269,6 +298,21 @@ struct StudioTabView: View {
             cloudSaved[id] = path
             message = "Сохранено в облако: \(path)"
         } catch { message = "Облако: ошибка — \(error.localizedDescription)" }
+    }
+
+    private func deleteJob(_ job: StudioJobVM) async {
+        deleting.insert(job.rawId)
+        defer { deleting.remove(job.rawId) }
+        do {
+            try await app.api.aiDeleteJob(id: job.rawId)
+            jobs.removeAll { $0.rawId == job.rawId }
+            loadedImages.removeValue(forKey: job.rawId)
+            downloadedURLs.removeValue(forKey: job.rawId)
+            cloudSaved.removeValue(forKey: job.rawId)
+            message = "Удалено"
+        } catch {
+            message = "Не удалось удалить: \(error.localizedDescription)"
+        }
     }
 
     private func sendToSelected(job: StudioJobVM, sessionId: String, text: String) async -> (Bool, String) {
