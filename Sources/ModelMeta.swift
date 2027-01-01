@@ -26,7 +26,28 @@ struct ModelAidostupMeta {
 enum ModelMetaStore {
     private static var companies: [String: ModelVendorMeta] = [:]
     private static var models: [String: ModelAidostupMeta] = [:]
+    private static var fallback: [String: ModelAidostupMeta] = [:]
     private static var loaded = false
+
+    private static func parseEntry(_ d: [String: Any]) -> ModelAidostupMeta {
+        var rates: ModelRateMeta?
+        if let r = d["rates"] as? [String: Any] {
+            rates = ModelRateMeta(
+                input: (r["input"] as? NSNumber)?.doubleValue ?? 0,
+                output: (r["output"] as? NSNumber)?.doubleValue ?? 0,
+                cacheRead: (r["cache_read"] as? NSNumber)?.doubleValue ?? 0,
+                cacheWrite: (r["cache_write"] as? NSNumber)?.doubleValue ?? 0
+            )
+        }
+        return ModelAidostupMeta(
+            company: d.s("company"),
+            mult: (d["mult"] as? NSNumber)?.doubleValue,
+            rates: rates,
+            tierName: d.s("tierName"),
+            ctx: d.i("ctx") ?? 0,
+            out: d.i("out") ?? 0
+        )
+    }
 
     private static func loadIfNeeded() {
         guard !loaded else { return }
@@ -40,25 +61,14 @@ enum ModelMetaStore {
             companies[name] = ModelVendorMeta(company: name, icon: d.s("icon"), color: d.s("color", default: "1A8CFF"))
         }
         let list = obj["models"] as? [String: Any] ?? [:]
-        for (id, raw) in list {
+        for (key, raw) in list {
             guard let d = raw as? [String: Any] else { continue }
-            var rates: ModelRateMeta?
-            if let r = d["rates"] as? [String: Any] {
-                rates = ModelRateMeta(
-                    input: (r["input"] as? NSNumber)?.doubleValue ?? 0,
-                    output: (r["output"] as? NSNumber)?.doubleValue ?? 0,
-                    cacheRead: (r["cache_read"] as? NSNumber)?.doubleValue ?? 0,
-                    cacheWrite: (r["cache_write"] as? NSNumber)?.doubleValue ?? 0
-                )
-            }
-            models[id] = ModelAidostupMeta(
-                company: d.s("company"),
-                mult: (d["mult"] as? NSNumber)?.doubleValue,
-                rates: rates,
-                tierName: d.s("tierName"),
-                ctx: d.i("ctx") ?? 0,
-                out: d.i("out") ?? 0
-            )
+            models[key] = parseEntry(d)
+        }
+        let fb = obj["fallback"] as? [String: Any] ?? [:]
+        for (key, raw) in fb {
+            guard let d = raw as? [String: Any] else { continue }
+            fallback[key] = parseEntry(d)
         }
     }
 
@@ -72,12 +82,13 @@ enum ModelMetaStore {
 
     static func meta(for m: ModelOption) -> ModelAidostupMeta? {
         loadIfNeeded()
-        return models[modelId(m)]
+        if let e = models[m.alias] { return e }
+        return fallback[modelId(m)]
     }
 
     static func vendorName(for m: ModelOption) -> String {
         loadIfNeeded()
-        if let c = models[modelId(m)]?.company, !c.isEmpty { return c }
+        if let c = meta(for: m)?.company, !c.isEmpty { return c }
         let s = (m.display + " " + m.alias).lowercased()
         if s.contains("claude") || s.contains("anthropic") { return "Anthropic" }
         if s.contains("gemini") || s.contains("google") { return "Google" }
