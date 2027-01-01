@@ -33,6 +33,8 @@ struct ChatView: View {
     @State private var hasUnseenBelow = false
     @State private var scrollBottomRequests = 0
     @State private var scrollViewportH: CGFloat = 700
+    @State private var bottomY: CGFloat = 10_000
+    @State private var initialScrollKick = 0
     @State private var showModels = false
     @State private var showSettings = false
     @State private var confirmCompact = false
@@ -179,8 +181,10 @@ struct ChatView: View {
                     .textSelection(.enabled)
                 }
                 .coordinateSpace(name: "chatScroll")
+                .defaultScrollAnchor(.bottom)
                 .background(GeometryReader { g in Color.clear.onAppear { scrollViewportH = g.size.height }.onChange(of: g.size.height) { _, h in scrollViewportH = h } })
                 .onPreferenceChange(BottomSentinelYKey.self) { y in
+                    bottomY = y
                     guard y < 9000 else { return }
                     let at = y <= scrollViewportH + 160
                     if at != nearBottom {
@@ -204,6 +208,9 @@ struct ChatView: View {
                     followOutput = true
                     hasUnseenBelow = false
                     scrollToBottomNow(proxy: proxy, times: 4)
+                }
+                .onChange(of: initialScrollKick) { _, _ in
+                    scrollToBottomNow(proxy: proxy, times: 8)
                 }
                 .overlay(alignment: .bottomTrailing) {
                     if !nearBottom {
@@ -441,6 +448,16 @@ struct ChatView: View {
                 vm.onLocalNotify = { t, b in LocalNotifier.send(title: t, body: b) }
                 vm.start()
                 SessionReadTracker.markViewed(vm.sessionId)
+                Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 350_000_000)
+                    if !didInitialScroll, !vm.items.isEmpty {
+                        didInitialScroll = true
+                        followOutput = true
+                        nearBottom = true
+                        hasUnseenBelow = false
+                        initialScrollKick += 1
+                    }
+                }
                 Task {
                     if let d = try? await app.api.request(path: "/sessions/\(vm.sessionId)", timeout: 15) {
                         if let b = d.dict("metadata")["max_notify"] as? Bool { sessionMaxNotify = b }
@@ -754,10 +771,18 @@ struct ChatView: View {
     private func scrollToBottomNow(proxy: ScrollViewProxy, times: Int) {
         Task { @MainActor in
             var delayNs: UInt64 = 60_000_000
+            var okStreak = 0
             for _ in 0..<max(1, times) {
                 try? await Task.sleep(nanoseconds: delayNs)
-                if let lastId = vm.entries.last?.id { proxy.scrollTo(lastId, anchor: .bottom) }
-                proxy.scrollTo("bottom", anchor: .bottom)
+                let atBottom = bottomY >= -40 && bottomY <= scrollViewportH + 160
+                if atBottom {
+                    okStreak += 1
+                    if okStreak >= 2 { return }
+                } else {
+                    okStreak = 0
+                    if let lastId = vm.entries.last?.id { proxy.scrollTo(lastId, anchor: .bottom) }
+                    proxy.scrollTo("bottom", anchor: .bottom)
+                }
                 delayNs = min(delayNs * 2, 600_000_000)
             }
         }
