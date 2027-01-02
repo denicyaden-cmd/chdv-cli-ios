@@ -772,21 +772,14 @@ struct ChatView: View {
         if !didInitialScroll {
             guard !vm.items.isEmpty else { return }
             didInitialScroll = true
-            followOutput = true
-            nearBottom = true
+            followOutput = false
             hasUnseenBelow = false
             scrollToBottomNow(proxy: proxy, times: 5)
             return
         }
-        if followOutput {
-            if userDragging { return }
-            if animated || Date().timeIntervalSince(lastAutoScroll) > 0.22 {
-                lastAutoScroll = Date()
-                scrollToBottomNow(proxy: proxy, times: 4)
-            }
-        } else {
-            hasUnseenBelow = true
-        }
+        // Автоскролл при новых сообщениях отключён (просьба владельца 02.01.2027):
+        // лента сама не двигается — вниз только вручную или кнопкой «Идёт ответ»/«Новые».
+        if !nearBottom { hasUnseenBelow = true }
     }
 
     private func scrollToBottomNow(proxy: ScrollViewProxy, times: Int) {
