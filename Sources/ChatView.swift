@@ -193,13 +193,36 @@ struct ChatView: View {
                             followOutput = true
                             hasUnseenBelow = false
                         } else if didInitialScroll {
-                            // Транзиентное «не внизу» во время программной автопрокрутки не выключает следование
-                            if followOutput && Date().timeIntervalSince(lastAutoScroll) < 0.8 { return }
-                            followOutput = false
+                            if userDragging {
+                                // Пользователь сам ушёл читать выше — не дёргаем его вниз
+                                followOutput = false
+                            } else if followOutput && Date().timeIntervalSince(lastAutoScroll) > 0.35 {
+                                // Не транзиент программной прокрутки — реально не догнали низ
+                                followOutput = false
+                            }
                         }
                     }
                 }
                 .scrollDismissesKeyboard(.interactively)
+                .simultaneousGesture(
+                    DragGesture(minimumDistance: 8)
+                        .onChanged { _ in
+                            if !userDragging {
+                                userDragging = true
+                                followOutput = false
+                            }
+                        }
+                        .onEnded { _ in
+                            userDragging = false
+                            if bottomY <= scrollViewportH + 160 {
+                                followOutput = true
+                                nearBottom = true
+                                hasUnseenBelow = false
+                            } else {
+                                hasUnseenBelow = true
+                            }
+                        }
+                )
                 .onChange(of: vm.items.count) { old, new in
                     if old == 0 && new > 0 { didInitialScroll = false }
                     contentGrew(proxy: proxy, animated: true)
