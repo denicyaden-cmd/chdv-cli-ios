@@ -193,6 +193,8 @@ struct ChatView: View {
                             followOutput = true
                             hasUnseenBelow = false
                         } else if didInitialScroll {
+                            // Транзиентное «не внизу» во время программной автопрокрутки не выключает следование
+                            if followOutput && Date().timeIntervalSince(lastAutoScroll) < 0.8 { return }
                             followOutput = false
                         }
                     }
@@ -757,11 +759,7 @@ struct ChatView: View {
             if userDragging { return }
             if animated || Date().timeIntervalSince(lastAutoScroll) > 0.22 {
                 lastAutoScroll = Date()
-                if animated {
-                    withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("bottom", anchor: .bottom) }
-                } else {
-                    proxy.scrollTo("bottom", anchor: .bottom)
-                }
+                scrollToBottomNow(proxy: proxy, times: 4)
             }
         } else {
             hasUnseenBelow = true
@@ -770,7 +768,10 @@ struct ChatView: View {
 
     private func scrollToBottomNow(proxy: ScrollViewProxy, times: Int) {
         Task { @MainActor in
-            var delayNs: UInt64 = 60_000_000
+            lastAutoScroll = Date()
+            if let lastId = vm.entries.last?.id { proxy.scrollTo(lastId, anchor: .bottom) }
+            proxy.scrollTo("bottom", anchor: .bottom)
+            var delayNs: UInt64 = 80_000_000
             var okStreak = 0
             for _ in 0..<max(1, times) {
                 try? await Task.sleep(nanoseconds: delayNs)
@@ -782,9 +783,11 @@ struct ChatView: View {
                     okStreak = 0
                     if let lastId = vm.entries.last?.id { proxy.scrollTo(lastId, anchor: .bottom) }
                     proxy.scrollTo("bottom", anchor: .bottom)
+                    lastAutoScroll = Date()
                 }
-                delayNs = min(delayNs * 2, 600_000_000)
+                delayNs = min(delayNs * 2, 500_000_000)
             }
+            DiagLog.add("scroll: не дошли до низа (bottomY=\(Int(bottomY)) vh=\(Int(scrollViewportH)) entries=\(vm.entries.count))")
         }
     }
 
